@@ -1010,6 +1010,11 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
     {
         test_details_across_local_updates(&window, &wide_stack, &narrow_stack, &data);
     }
+    if demo
+        && std::env::var("SIDESCOPE_VISUAL_SCENARIO").as_deref() == Ok("charts-compact-dashboard")
+    {
+        test_compact_dashboard_geometry(&window, &wide_stack, &narrow_stack);
+    }
     if demo && std::env::var("SIDESCOPE_VISUAL_SCENARIO").as_deref() == Ok("charts-details") {
         test_chart_details_across_updates(&wide_stack, &narrow_stack, &data);
     }
@@ -1491,6 +1496,11 @@ struct DashboardData {
 fn visual_scenario(data: &mut DashboardData, scenario: &str) {
     match scenario {
         scenario if scenario.starts_with("charts-") => {
+            if scenario == "charts-compact-dashboard"
+                && let Some(cpu) = data.local.iter_mut().find(|c| c.id == "cpu")
+            {
+                *cpu = dashboard::demo_cpu_card(32, &[]);
+            }
             data.charts = chart_host::demo_entries(scenario)
                 .unwrap_or_else(|| panic!("unknown synthetic visual scenario: {scenario}"));
         }
@@ -1734,6 +1744,95 @@ fn test_chart_details_across_updates(
             same_plot
         );
         glib::ControlFlow::Break
+    });
+}
+
+fn collect_labels(widget: &gtk::Widget, labels: &mut Vec<gtk::Label>) {
+    if let Ok(label) = widget.clone().downcast::<gtk::Label>()
+        && label.is_mapped()
+    {
+        labels.push(label);
+    }
+    let mut child = widget.first_child();
+    while let Some(next) = child {
+        collect_labels(&next, labels);
+        child = next.next_sibling();
+    }
+}
+
+/// Measures the visible compact chart cards whenever the window size changes:
+/// the first card ends inside the window, no card or label is clipped
+/// horizontally or ellipsized, and each time plot is at least half of its card.
+/// Logs `CHART_COMPACT_GEOMETRY ... ok=true`; a violation aborts the app.
+fn test_compact_dashboard_geometry(
+    window: &adw::ApplicationWindow,
+    wide: &gtk::Box,
+    narrow: &gtk::Box,
+) {
+    let (window, wide, narrow) = (window.clone(), wide.clone(), narrow.clone());
+    let mut reported = (0, 0);
+    glib::timeout_add_local(Duration::from_millis(400), move || {
+        let stack = if wide.is_mapped() { &wide } else { &narrow };
+        let size = (window.width(), window.height());
+        if size == reported || size.0 == 0 {
+            return glib::ControlFlow::Continue;
+        }
+        let root: gtk::Widget = stack.clone().upcast();
+        let mut cards = Vec::new();
+        for id in ["demo-spend", "demo-daily", "demo-ranking"] {
+            let Some(card) = find_widget(&root, &format!("chart-card-{id}")) else {
+                return glib::ControlFlow::Continue;
+            };
+            let Some(bounds) = card.compute_bounds(&window) else {
+                return glib::ControlFlow::Continue;
+            };
+            let plot_height = find_widget(&card, "chart-plot").map(|plot| plot.height());
+            cards.push((id, card, bounds, plot_height));
+        }
+        let first = &cards[0].2;
+        let first_bottom = (first.y() + first.height()).ceil() as i32;
+        assert!(
+            first_bottom <= size.1,
+            "first chart card ends at {first_bottom}, outside the {} px window",
+            size.1
+        );
+        let mut ratios = Vec::new();
+        for (id, card, bounds, plot_height) in &cards {
+            assert!(
+                bounds.x() >= 0.0 && bounds.x() + bounds.width() <= size.0 as f32 + 0.5,
+                "{id} is clipped horizontally: x={} width={} window={}",
+                bounds.x(),
+                bounds.width(),
+                size.0
+            );
+            let mut labels = Vec::new();
+            collect_labels(card, &mut labels);
+            for label in labels {
+                let (text_width, _) = label.layout().pixel_size();
+                assert!(
+                    !label.layout().is_ellipsized() && text_width <= label.width() + 1,
+                    "{id} label is clipped or ellipsized: {:?}",
+                    label.text()
+                );
+            }
+            if let Some(plot_height) = plot_height {
+                let ratio = *plot_height as f32 / bounds.height();
+                assert!(
+                    ratio >= 0.5,
+                    "{id} plot is {plot_height} of {} px, under half",
+                    bounds.height()
+                );
+                ratios.push(format!("{id}={ratio:.2}"));
+            }
+        }
+        eprintln!(
+            "CHART_COMPACT_GEOMETRY width={} height={} first_bottom={first_bottom} plot_ratio={} ok=true",
+            size.0,
+            size.1,
+            ratios.join(",")
+        );
+        reported = size;
+        glib::ControlFlow::Continue
     });
 }
 

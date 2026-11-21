@@ -14,6 +14,12 @@ Found and fixed in review: compact cards rendered no title and logged a `Gtk-CRI
 
 A later review found the layout-order step of the visual suite red (its config hid every provider, so the expected card never appeared) and a lone Screen-fit card beside the split CPU card at half width. Both were reproduced as failures first and fixed; the suite now also runs the display-backed compact widget test and the 32-core heatmap rows at 640 and 378 px. The full visual suite is rerun in the final verification stage.
 
+Final verification (status: not verified). Capture and geometry: `scripts/visual-charts.sh` now writes `screenshots/compact-dashboard-wide.png` (640x1410) and `-narrow.png` (378x1410) from the synthetic `charts-compact-dashboard` scenario (three compact cards, 32-core heatmap, generic providers) and asserts in GTK that the first card ends inside the window, nothing is clipped or ellipsized, and each time plot is at least half its card (0.54 observed). Both PNGs were read directly. The window is 25 px shorter than the output because of the panel. The scenario reuses the five-day demo data, so its "Two-day total" title is not a two-day range.
+
+Visual-suite results, none erased by later greens: the first run was red on the harness's own height assumption (fixed); the next full run was red at the Details close step (`CHART_DETAILS visible=false` never logged after Escape), reproduced in a reduced harness run; a retrying Escape did not help, and a plot-level Escape handler (close the open popover first, then clear the selection) was added. Two reduced runs then passed, a second full run was red at the same step again, and a third full run passed with `CHART_PLOT_KEY` logging added. The intermittent Escape failure has no confirmed root cause (whether the key is undelivered or consumed elsewhere is not established) and there is no fail-first permanent test of the handler. Treat it as an open flake.
+
+Not done in this stage: graduating the design and plan into shipped reference pages, the unconfirmed-docs sweep, and the final `just done`.
+
 Known limits:
 
 - An earlier `just done` exit 101 lost its diagnostic and did not recur; it is unexplained.

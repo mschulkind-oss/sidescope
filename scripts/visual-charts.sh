@@ -100,6 +100,29 @@ run_chart_suite() {
     || { echo "lone Screen-fit card width $lone_width, expected the full $fit_width" >&2; cat "$log" >&2; return 1; }
   if grep -Ei 'panicked|CRITICAL|Gtk-WARNING' "$log"; then cat "$log" >&2; return 1; fi
 
+  # The owner-sized compact dashboard: three compact cards, a 32-core CPU and
+  # generic providers at exactly 640x1410 and 378x1410. The ignored PNGs are
+  # read directly after the run.
+  printf 'layout = ["charts", "cpu", "anthropic", "openrouter"]\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
+  mkdir -p "$ROOT/screenshots"
+  for size in wide:640 narrow:378; do
+    chart_stop
+    log="$RUNTIME/charts-compact-dashboard-${size%%:*}.log"
+    SIDESCOPE_VISUAL_GEOMETRY=1 SIDESCOPE_VISUAL_SCENARIO=charts-compact-dashboard chart_launch "$log" "$BIN" --report "$ROOT/tests/fixtures/usage.json"
+    swaymsg 'output HEADLESS-1 mode 1280x1435' >/dev/null
+    swaymsg "resize set width ${size##*:} px height 1410 px" >/dev/null
+    sleep 2
+    chart_geometry
+    [[ "$width" == "${size##*:}" && "$height" == 1410 ]] \
+      || { echo "compact dashboard window is ${width}x${height}, expected ${size##*:}x1410" >&2; return 1; }
+    chart_expect "$log" "CHART_COMPACT_GEOMETRY width=$(( ${size##*:} - 4 )) height=[0-9]* .*ok=true"
+    grim -g "$x,$y ${width}x${height}" "$ROOT/screenshots/compact-dashboard-${size%%:*}.png"
+    grep -a 'CHART_COMPACT_GEOMETRY' "$log" | tail -1 | tee "$ROOT/screenshots/compact-dashboard-${size%%:*}-geometry.log"
+    kill -0 "$app_pid" || { cat "$log" >&2; return 1; }
+    if grep -Ei 'panicked|CRITICAL|Gtk-WARNING|Adwaita-WARNING' "$log"; then cat "$log" >&2; return 1; fi
+  done
+  printf 'Compact dashboard captured: screenshots/compact-dashboard-{wide,narrow}.png\n'
+
   # Many cores: the heatmap is one row at 640 px and two at 378 px by its mapped
   # allocation; nine cores (the smallest heatmap) are one row, and explicit grid/hidden show no heatmap. The scenario hook offers no count of eight or fewer.
   chart_cpu_scenario() { # name scenario config-text width
@@ -147,8 +170,13 @@ run_chart_suite() {
   chart_geometry
   grim -g "$x,$y ${width}x${height}" "$base-details-open.png"
   grim -o HEADLESS-1 "$base-details-open-output.png"
-  wtype -k Escape
-  sleep 0.5
+  # Like the opening Return, one Escape can be dropped by the virtual keyboard
+  # (observed in two of three runs); resend until the app reports the close.
+  for _ in {1..4}; do
+    wtype -k Escape
+    for _ in {1..10}; do grep -q 'CHART_DETAILS visible=false' "$log" && break; sleep 0.25; done
+    grep -q 'CHART_DETAILS visible=false' "$log" && break
+  done
   grep -q 'CHART_DETAILS visible=false' "$log"
   if grep -Ei 'panicked|CRITICAL|Gtk-WARNING|Adwaita-WARNING' "$log"; then cat "$log" >&2; return 1; fi
   printf 'Chart Details keyboard and in-place update verified: %s-details-open.png\n' "$base"
