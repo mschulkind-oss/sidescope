@@ -266,12 +266,8 @@ impl ChartCardModel {
                 (rows.len() as f64 * row).max(row)
             }
             PlotModel::Empty => 0.0,
-            _ if compact => self
-                .plot_height
-                .map_or(COMPACT_PLOT_HEIGHT, |height| f64::from(height)),
-            _ => self
-                .plot_height
-                .map_or(PLOT_HEIGHT, |height| f64::from(height)),
+            _ if compact => self.plot_height.map_or(COMPACT_PLOT_HEIGHT, f64::from),
+            _ => self.plot_height.map_or(PLOT_HEIGHT, f64::from),
         }
     }
     pub fn style(&self) -> CardStyle {

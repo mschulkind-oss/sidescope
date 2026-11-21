@@ -429,6 +429,7 @@ fn row_value_text(row: &RankedRow) -> String {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_ranked(
     cr: &Context,
     rows: &[RankedRow],
