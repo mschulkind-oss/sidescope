@@ -4,8 +4,9 @@
 
 use super::a11y::{accessible_name, age_text, freshness};
 use super::format::{
-    amount_text, axis_time, day_label, exact_text, full_label, instant_text, interval_text,
-    join_unit, local_text, range_text, share_text, tick_text, unit_text,
+    amount_text, axis_time_with, day_label, exact_text, full_label, instant_text_with,
+    interval_text_with, join_unit, local_text_with, range_text_with, share_text,
+    tick_text_with_unit, unit_text,
 };
 use super::palette::Swatch;
 use super::rank::{Entry, shown_entries};
@@ -22,6 +23,7 @@ use crate::chart::geometry::{ScaleKind, TimeAxis, ValueScale, value_scale};
 use crate::chart::reduce::Reduction;
 use crate::chart::state::{SourceSnapshot, SourceStatus};
 use crate::chart::time::{ChartZone, Interval, Timestamp};
+use crate::{ClockStyle, PresentOptions};
 
 pub const TABLE_HEADER: [&str; 5] = ["Interval", "Group", "Value", "Quality", "Unit"];
 const MAX_READOUT_GROUPS: usize = 5;
@@ -33,6 +35,29 @@ pub struct Headline {
     pub label: String,
     pub value: String,
     pub note: Option<String>,
+    /// Typed marks for the compact face; derived from facts, not from text.
+    pub mark: HeadlineMark,
+}
+
+/// One quality glyph and one muted temporal word, each used at most once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeadlineMark {
+    pub glyph: Option<QualityGlyph>,
+    pub word: Option<TemporalWord>,
+}
+
+/// `≥` before the value, or a trailing `*`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QualityGlyph {
+    AtLeast,
+    Incomplete,
+}
+
+/// `so far` for an open interval; `last known` for an older gauge observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TemporalWord {
+    SoFar,
+    LastKnown,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -266,12 +291,28 @@ pub fn build_model(
     snapshot: &SourceSnapshot,
     now: Timestamp,
 ) -> ChartCardModel {
-    present_card(&reduce_card(card, snapshot, now, DataOrigin::Live))
+    build_model_with(card, snapshot, now, PresentOptions::default())
+}
+
+/// As `build_model`, with explicit presentation options.
+pub fn build_model_with(
+    card: &ChartCardConfig,
+    snapshot: &SourceSnapshot,
+    now: Timestamp,
+    options: PresentOptions,
+) -> ChartCardModel {
+    present_card_with(&reduce_card(card, snapshot, now, DataOrigin::Live), options)
 }
 
 /// The only constructor of a card model: every string is derived from typed
 /// facts and nothing is reduced or ranked here.
 pub fn present_card(facts: &CardFacts) -> ChartCardModel {
+    present_card_with(facts, PresentOptions::default())
+}
+
+/// `present_card` with explicit presentation options.
+pub fn present_card_with(facts: &CardFacts, options: PresentOptions) -> ChartCardModel {
+    let clock = options.clock;
     let snapshot = &facts.source.snapshot;
     let now = facts.source.now;
     let dataset = snapshot.dataset.as_deref();
@@ -285,7 +326,7 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
     let banner = banner_text(facts);
 
     let mut built = match (dataset, metric) {
-        (Some(dataset), Some(metric)) => build_dataset(facts, dataset, metric),
+        (Some(dataset), Some(metric)) => build_dataset(facts, dataset, metric, clock),
         _ => refusal(message_of(&facts.outcome).unwrap_or_default()),
     };
 
@@ -294,7 +335,7 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
             "{} · {} · {}",
             metric.label,
             unit_text(&metric.unit),
-            range_text(&dataset.range(), dataset.timezone())
+            range_text_with(&dataset.range(), dataset.timezone(), clock)
         ),
         _ => String::new(),
     };
@@ -303,7 +344,7 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
     let reading = match (dataset, facts.summary.as_ref()) {
         (Some(dataset), Some(summary)) if metric.is_some_and(|metric| metric.sampled) => summary
             .observed
-            .map(|observed| instant_text(observed.interval.start, dataset.timezone())),
+            .map(|observed| instant_text_with(observed.interval.start, dataset.timezone(), clock)),
         _ => None,
     };
     let freshness = match facts.source.standing {
@@ -317,6 +358,7 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
         dataset,
         reading.as_deref(),
         &freshness,
+        clock,
     );
     if dataset.is_some() && metric.is_some_and(|metric| metric.estimate) {
         access.push_str(", estimated metric");
@@ -336,7 +378,7 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
         legend_overflow,
         table_rows: built.rows,
         readouts: built.readouts,
-        info_lines: info_lines(facts, dataset),
+        info_lines: info_lines(facts, dataset, clock),
         accessible_name: access,
     }
 }
@@ -423,7 +465,7 @@ fn message_of(outcome: &Outcome) -> Option<String> {
 /// a percentage, a count or a forecast, and the source says how it was made.
 const ESTIMATE_CAVEAT: &str = "Estimate: a source-reported estimate, not a measurement; the source notices and the metric label give its basis";
 
-fn info_lines(facts: &CardFacts, dataset: Option<&ChartDataset>) -> Vec<String> {
+fn info_lines(facts: &CardFacts, dataset: Option<&ChartDataset>, clock: ClockStyle) -> Vec<String> {
     let snapshot = &facts.source.snapshot;
     let now = facts.source.now;
     let info = &snapshot.info;
@@ -432,7 +474,7 @@ fn info_lines(facts: &CardFacts, dataset: Option<&ChartDataset>) -> Vec<String> 
         .or_else(|| ChartZone::parse(&info.timezone).ok())
         .or_else(|| ChartZone::parse("UTC").ok());
     let when = |instant: Option<Timestamp>| match (instant, &zone) {
-        (Some(instant), Some(zone)) => local_text(instant, zone),
+        (Some(instant), Some(zone)) => local_text_with(instant, zone, clock),
         _ => "never".to_string(),
     };
     let mut lines = Vec::new();
@@ -466,7 +508,10 @@ fn info_lines(facts: &CardFacts, dataset: Option<&ChartDataset>) -> Vec<String> 
     lines.push(format!("Request revision: {}", info.revision));
     lines.push(format!("Stale after: {} s", info.stale_after_seconds));
     if let (Some(window), Some(zone)) = (&info.request_window, &zone) {
-        lines.push(format!("Requested window: {}", interval_text(window, zone)));
+        lines.push(format!(
+            "Requested window: {}",
+            interval_text_with(window, zone, clock)
+        ));
     }
     if dataset.is_some() && facts.metric.as_ref().is_some_and(|metric| metric.estimate) {
         lines.push(ESTIMATE_CAVEAT.to_string());
@@ -474,17 +519,17 @@ fn info_lines(facts: &CardFacts, dataset: Option<&ChartDataset>) -> Vec<String> 
     if let Some(dataset) = dataset {
         lines.push(format!(
             "Returned range: {}",
-            interval_text(&dataset.range(), dataset.timezone())
+            interval_text_with(&dataset.range(), dataset.timezone(), clock)
         ));
         lines.push(format!("Time zone: {}", dataset.timezone().name()));
         lines.push(format!(
             "Answer generated: {}",
-            local_text(dataset.generated_at(), dataset.timezone())
+            local_text_with(dataset.generated_at(), dataset.timezone(), clock)
         ));
         lines.push(match dataset.observed_through() {
             Some(through) => format!(
                 "Collected through: {}",
-                local_text(through, dataset.timezone())
+                local_text_with(through, dataset.timezone(), clock)
             ),
             None => "Collected through: unknown".to_string(),
         });
@@ -525,16 +570,21 @@ fn is_signed(facts: &CardFacts) -> bool {
     facts.groups.as_ref().is_some_and(|groups| groups.signed)
 }
 
-fn build_dataset(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescriptor) -> Built {
+fn build_dataset(
+    facts: &CardFacts,
+    dataset: &ChartDataset,
+    metric: &MetricDescriptor,
+    clock: ClockStyle,
+) -> Built {
     match facts.outcome {
         Outcome::Plotted | Outcome::NoKnownValues => match facts.intent.kind {
-            ChartKind::TimeSeries => build_lines(facts, dataset, metric),
-            ChartKind::TimeBars => build_bars(facts, dataset, metric),
-            ChartKind::RankedBars => build_ranked(facts, dataset, metric),
+            ChartKind::TimeSeries => build_lines(facts, dataset, metric, clock),
+            ChartKind::TimeBars => build_bars(facts, dataset, metric, clock),
+            ChartKind::RankedBars => build_ranked(facts, dataset, metric, clock),
         },
         _ => Built {
             message: message_of(&facts.outcome),
-            rows: table_rows(facts, dataset, metric),
+            rows: table_rows(facts, dataset, metric, clock),
             ..Built::default()
         },
     }
@@ -546,13 +596,14 @@ fn table_rows(
     facts: &CardFacts,
     dataset: &ChartDataset,
     metric: &MetricDescriptor,
+    clock: ClockStyle,
 ) -> Vec<Vec<String>> {
     let zone = dataset.timezone();
     let when = |interval: &Interval, sampled: bool| {
         if sampled {
-            instant_text(interval.start, zone)
+            instant_text_with(interval.start, zone, clock)
         } else {
-            interval_text(interval, zone)
+            interval_text_with(interval, zone, clock)
         }
     };
     let value_text =
@@ -612,13 +663,23 @@ fn sum_headline(
     metric: &MetricDescriptor,
     note: Option<String>,
 ) -> Headline {
+    // The open-interval note is passed exactly when the newest interval is open.
+    let word = note.is_some().then_some(TemporalWord::SoFar);
     if quality == Quality::Complete && known.is_some() {
         return Headline {
             label: "Total".to_string(),
             value: known.map_or_else(String::new, |known| amount_text(known, &metric.unit)),
             note,
+            mark: HeadlineMark { glyph: None, word },
         };
     }
+    let glyph = known.map(|_| {
+        if metric.unknown_contribution == UnknownContribution::Nonnegative {
+            QualityGlyph::AtLeast
+        } else {
+            QualityGlyph::Incomplete
+        }
+    });
     let value = match known {
         Some(known) if metric.unknown_contribution == UnknownContribution::Nonnegative => {
             format!("At least {}", amount_text(known, &metric.unit))
@@ -630,10 +691,16 @@ fn sum_headline(
         label: "Known amount · incomplete".to_string(),
         value,
         note,
+        mark: HeadlineMark { glyph, word },
     }
 }
 
-fn gauge_headline(summary: &SummaryFacts, zone: &ChartZone, metric: &MetricDescriptor) -> Headline {
+fn gauge_headline(
+    summary: &SummaryFacts,
+    zone: &ChartZone,
+    metric: &MetricDescriptor,
+    clock: ClockStyle,
+) -> Headline {
     let Some((value, observed)) = summary.exact.as_ref().zip(summary.observed) else {
         return Headline {
             label: if metric.sampled {
@@ -644,6 +711,7 @@ fn gauge_headline(summary: &SummaryFacts, zone: &ChartZone, metric: &MetricDescr
             .to_string(),
             value: "No known value".to_string(),
             note: None,
+            mark: HeadlineMark::default(),
         };
     };
     let incomplete = summary.quality != Quality::Complete;
@@ -652,7 +720,10 @@ fn gauge_headline(summary: &SummaryFacts, zone: &ChartZone, metric: &MetricDescr
         if incomplete {
             label.push_str(" · incomplete");
         }
-        let mut note = format!("as of {}", instant_text(observed.interval.start, zone));
+        let mut note = format!(
+            "as of {}",
+            instant_text_with(observed.interval.start, zone, clock)
+        );
         if summary.newest_is_null {
             note.push_str(" · newest reading was not reported");
         }
@@ -660,6 +731,10 @@ fn gauge_headline(summary: &SummaryFacts, zone: &ChartZone, metric: &MetricDescr
             label,
             value: amount_text(value, &metric.unit),
             note: Some(note),
+            mark: HeadlineMark {
+                glyph: incomplete.then_some(QualityGlyph::Incomplete),
+                word: summary.newest_is_null.then_some(TemporalWord::LastKnown),
+            },
         };
     }
     let mut label = if observed.is_latest {
@@ -674,8 +749,16 @@ fn gauge_headline(summary: &SummaryFacts, zone: &ChartZone, metric: &MetricDescr
     Headline {
         label,
         value: amount_text(value, &metric.unit),
-        note: (!observed.is_latest)
-            .then(|| format!("observed {}", interval_text(&observed.interval, zone))),
+        note: (!observed.is_latest).then(|| {
+            format!(
+                "observed {}",
+                interval_text_with(&observed.interval, zone, clock)
+            )
+        }),
+        mark: HeadlineMark {
+            glyph: incomplete.then_some(QualityGlyph::Incomplete),
+            word: (!observed.is_latest).then_some(TemporalWord::LastKnown),
+        },
     }
 }
 
@@ -685,6 +768,7 @@ fn time_headline(
     facts: &CardFacts,
     dataset: &ChartDataset,
     metric: &MetricDescriptor,
+    clock: ClockStyle,
 ) -> Option<Headline> {
     let groups = facts.groups.as_ref()?;
     if metric.quantity == Quantity::Gauge {
@@ -693,12 +777,13 @@ fn time_headline(
                 label: "Series".to_string(),
                 value: format!("{} series", groups.total),
                 note: None,
+                mark: HeadlineMark::default(),
             });
         }
         return facts
             .summary
             .as_ref()
-            .map(|summary| gauge_headline(summary, dataset.timezone(), metric));
+            .map(|summary| gauge_headline(summary, dataset.timezone(), metric, clock));
     }
     let summary = facts.summary.as_ref()?;
     Some(sum_headline(
@@ -757,7 +842,9 @@ fn axes_for(
     let axis = TimeAxis::new(dataset.range());
     Axes {
         scale,
-        y_labels: scale.ticks().map(tick_text),
+        y_labels: scale
+            .ticks()
+            .map(|tick| tick_text_with_unit(tick, &metric.unit)),
         x_labels,
         zero_baseline: values.iter().all(|value| *value == 0.0),
         centers: dataset
@@ -768,13 +855,13 @@ fn axes_for(
     }
 }
 
-fn line_x_labels(dataset: &ChartDataset) -> Vec<(f64, String)> {
+fn line_x_labels(dataset: &ChartDataset, clock: ClockStyle) -> Vec<(f64, String)> {
     let range = dataset.range();
     let span = range.seconds();
     let middle = Timestamp::from_second(range.start.as_second() + span / 2).unwrap_or(range.start);
     [(0.0, range.start), (0.5, middle), (1.0, range.end)]
         .into_iter()
-        .map(|(x, instant)| (x, axis_time(instant, dataset.timezone(), span)))
+        .map(|(x, instant)| (x, axis_time_with(instant, dataset.timezone(), span, clock)))
         .collect()
 }
 
@@ -782,6 +869,7 @@ fn selection_readouts(
     dataset: &ChartDataset,
     metric: &MetricDescriptor,
     shown: &[Entry],
+    clock: ClockStyle,
 ) -> Vec<String> {
     dataset
         .intervals()
@@ -789,9 +877,9 @@ fn selection_readouts(
         .enumerate()
         .map(|(index, interval)| {
             let when = if metric.sampled {
-                instant_text(interval.start, dataset.timezone())
+                instant_text_with(interval.start, dataset.timezone(), clock)
             } else {
-                interval_text(interval, dataset.timezone())
+                interval_text_with(interval, dataset.timezone(), clock)
             };
             let mut parts = vec![when];
             for entry in shown.iter().take(MAX_READOUT_GROUPS) {
@@ -821,9 +909,14 @@ fn selection_readouts(
         .collect()
 }
 
-fn build_lines(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescriptor) -> Built {
+fn build_lines(
+    facts: &CardFacts,
+    dataset: &ChartDataset,
+    metric: &MetricDescriptor,
+    clock: ClockStyle,
+) -> Built {
     let shown = shown_entries(facts);
-    let headline = time_headline(facts, dataset, metric);
+    let headline = time_headline(facts, dataset, metric, clock);
     let axis = TimeAxis::new(dataset.range());
     let intervals = dataset.intervals();
     let mut values = Vec::new();
@@ -869,7 +962,7 @@ fn build_lines(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescrip
         })
         .collect();
     let kind = scale_kind(facts.intent.bounded_percent, is_signed(facts));
-    let rows = table_rows(facts, dataset, metric);
+    let rows = table_rows(facts, dataset, metric, clock);
     let Some(scale) = value_scale(&values, kind) else {
         return Built {
             headline,
@@ -879,20 +972,26 @@ fn build_lines(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescrip
             ..Built::default()
         };
     };
-    let axes = axes_for(dataset, metric, scale, &values, line_x_labels(dataset));
+    let axes = axes_for(
+        dataset,
+        metric,
+        scale,
+        &values,
+        line_x_labels(dataset, clock),
+    );
     Built {
         headline,
         plot: Some(PlotModel::Lines { series, axes }),
         legend: legend_of(&shown),
         rows,
-        readouts: selection_readouts(dataset, metric, &shown),
+        readouts: selection_readouts(dataset, metric, &shown, clock),
         badges: badges_for(facts),
         footnote: None,
         message: None,
     }
 }
 
-fn bar_x_labels(dataset: &ChartDataset, bars: &[Bar]) -> Vec<(f64, String)> {
+fn bar_x_labels(dataset: &ChartDataset, bars: &[Bar], clock: ClockStyle) -> Vec<(f64, String)> {
     let intervals = dataset.intervals();
     let zone = dataset.timezone();
     let daily = intervals
@@ -910,7 +1009,7 @@ fn bar_x_labels(dataset: &ChartDataset, bars: &[Bar]) -> Vec<(f64, String)> {
             let mut label = if daily {
                 day_label(interval.start, zone)
             } else {
-                axis_time(interval.start, zone, dataset.range().seconds())
+                axis_time_with(interval.start, zone, dataset.range().seconds(), clock)
             };
             if bars[index].so_far {
                 label.push('*');
@@ -920,10 +1019,15 @@ fn bar_x_labels(dataset: &ChartDataset, bars: &[Bar]) -> Vec<(f64, String)> {
         .collect()
 }
 
-fn build_bars(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescriptor) -> Built {
+fn build_bars(
+    facts: &CardFacts,
+    dataset: &ChartDataset,
+    metric: &MetricDescriptor,
+    clock: ClockStyle,
+) -> Built {
     let stacked = facts.intent.stack_by.is_some();
     let shown = shown_entries(facts);
-    let headline = time_headline(facts, dataset, metric);
+    let headline = time_headline(facts, dataset, metric, clock);
     let axis = TimeAxis::new(dataset.range());
     let mut totals = Vec::new();
     let bars: Vec<Bar> = dataset
@@ -976,7 +1080,7 @@ fn build_bars(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescript
         })
         .collect();
     let kind = scale_kind(facts.intent.bounded_percent, is_signed(facts));
-    let rows = table_rows(facts, dataset, metric);
+    let rows = table_rows(facts, dataset, metric, clock);
     let Some(scale) = value_scale(&totals, kind) else {
         return Built {
             headline,
@@ -986,7 +1090,7 @@ fn build_bars(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescript
             ..Built::default()
         };
     };
-    let x_labels = bar_x_labels(dataset, &bars);
+    let x_labels = bar_x_labels(dataset, &bars, clock);
     let axes = axes_for(dataset, metric, scale, &totals, x_labels);
     Built {
         headline,
@@ -997,7 +1101,7 @@ fn build_bars(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescript
             Vec::new()
         },
         rows,
-        readouts: selection_readouts(dataset, metric, &shown),
+        readouts: selection_readouts(dataset, metric, &shown, clock),
         badges: badges_for(facts),
         footnote: None,
         message: None,
@@ -1008,7 +1112,12 @@ fn is_stale_observation(entry: &Entry) -> bool {
     matches!(entry.observed, Some((_, false)))
 }
 
-fn build_ranked(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescriptor) -> Built {
+fn build_ranked(
+    facts: &CardFacts,
+    dataset: &ChartDataset,
+    metric: &MetricDescriptor,
+    clock: ClockStyle,
+) -> Built {
     let shown = shown_entries(facts);
     let summary = facts.intent.summary.unwrap_or(Reduction::Sum);
     let negative = is_signed(facts);
@@ -1062,7 +1171,7 @@ fn build_ranked(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescri
         .collect();
     let values: Vec<f64> = rows.iter().filter_map(|row| row.value).collect();
     let kind = scale_kind(facts.intent.bounded_percent, negative);
-    let table = table_rows(facts, dataset, metric);
+    let table = table_rows(facts, dataset, metric, clock);
     let readouts = rows
         .iter()
         .zip(&shown)
@@ -1084,9 +1193,9 @@ fn build_ranked(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescri
                     Some((index, false)) => format!(
                         " · last known, observed {}",
                         if metric.sampled {
-                            instant_text(dataset.intervals()[index].start, zone)
+                            instant_text_with(dataset.intervals()[index].start, zone, clock)
                         } else {
-                            interval_text(&dataset.intervals()[index], zone)
+                            interval_text_with(&dataset.intervals()[index], zone, clock)
                         }
                     ),
                     _ => String::new(),

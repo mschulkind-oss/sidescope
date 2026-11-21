@@ -243,6 +243,7 @@ pub fn card(id: &str, title: &str, subtitle: &str, metrics: Vec<CardMetric>) -> 
         graphs: vec![],
         weather: None,
         note: String::new(),
+        cores: Vec::new(),
     }
 }
 pub fn unavailable(id: &str, title: &str, reason: &str) -> Card {

@@ -8,6 +8,7 @@ use super::time::{
     ChartZone, Interval, MAX_CALENDAR_DAYS, Timestamp, WindowError, WindowSpec, format_utc,
     resolve_window_checked,
 };
+use crate::CardStyle;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -122,7 +123,18 @@ pub struct ChartCardConfig {
     /// Draw 0 to 100; only for metrics whose unit is `percent`.
     #[serde(default)]
     pub bounded_percent: bool,
+    /// Compact cards drop the caption and notes from the face.
+    #[serde(default)]
+    pub style: CardStyle,
+    /// Plot height in pixels, 48 to 400; not for ranked bars.
+    pub plot_height: Option<u16>,
+    /// Time series of interval totals: draw the running sum.
+    #[serde(default)]
+    pub accumulate: bool,
 }
+
+pub const MIN_PLOT_HEIGHT: u16 = 48;
+pub const MAX_PLOT_HEIGHT: u16 = 400;
 
 /// Mapping tables. Pointers are RFC 6901; each field documents whether it is
 /// absolute or relative to one group or bucket.
@@ -353,6 +365,24 @@ fn validate_card(card: &ChartCardConfig, source: &ChartSourceConfig) -> Result<(
     if card.stack_by.is_some() && card.kind != ChartKind::TimeBars {
         return Err("stack_by: only time-bars cards stack".into());
     }
+    if let Some(height) = card.plot_height {
+        if card.kind == ChartKind::RankedBars {
+            return Err("plot_height: ranked-bars height follows its rows".into());
+        }
+        if !(MIN_PLOT_HEIGHT..=MAX_PLOT_HEIGHT).contains(&height) {
+            return Err(format!(
+                "plot_height: must be {MIN_PLOT_HEIGHT} to {MAX_PLOT_HEIGHT}"
+            ));
+        }
+    }
+    if card.accumulate {
+        if card.kind != ChartKind::TimeSeries {
+            return Err("accumulate: only time-series cards accumulate".into());
+        }
+        if card.summary == Some(Reduction::Last) {
+            return Err("accumulate: needs summary sum".into());
+        }
+    }
     let mut seen = HashSet::new();
     if card.group_by.iter().any(|name| !seen.insert(name)) {
         return Err("group_by: duplicate dimension".into());
@@ -371,6 +401,9 @@ fn validate_card(card: &ChartCardConfig, source: &ChartSourceConfig) -> Result<(
         && !summary.permitted(metric.quantity)
     {
         return Err("summary: sum needs an interval_total metric, last a gauge".into());
+    }
+    if card.accumulate && metric.quantity == Quantity::Gauge {
+        return Err("accumulate: needs an interval_total metric, not a gauge".into());
     }
     if card.bounded_percent && metric.unit != "percent" {
         return Err("bounded_percent: only metrics with unit \"percent\" may be bounded".into());

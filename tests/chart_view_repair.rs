@@ -119,6 +119,9 @@ fn card(kind: ChartKind, metric: &str, group_by: &[&str]) -> ChartCardConfig {
         top_n: None,
         stack_by: None,
         bounded_percent: false,
+        style: sidescope::CardStyle::Full,
+        plot_height: None,
+        accumulate: false,
     }
 }
 
@@ -231,7 +234,7 @@ fn ranked_gauges_name_the_last_known_observation_and_its_interval() {
         .find(|row| row[1].contains("db"))
         .expect("db row");
     assert!(
-        db[0].contains("09:00:00") && db[0].contains("09:01:00"),
+        db[0].contains("9:00:00 AM") && db[0].contains("9:01:00 AM"),
         "{db:?}"
     );
     assert!(
@@ -244,7 +247,7 @@ fn ranked_gauges_name_the_last_known_observation_and_its_interval() {
         .iter()
         .find(|row| row[1].contains("api"))
         .unwrap();
-    assert!(api[0].contains("09:02:00"), "{api:?}");
+    assert!(api[0].contains("9:02:00 AM"), "{api:?}");
     assert!(!api[3].contains("last known"), "{api:?}");
     let PlotModel::Ranked { rows, .. } = model.plot() else {
         panic!()
@@ -346,7 +349,7 @@ fn exact_details_keep_nonzero_fractional_seconds() {
     );
     let row = &model.table_rows()[0][0];
     assert!(
-        row.contains("09:00:00.1") && row.contains("09:00:00.9"),
+        row.contains("9:00:00.1 AM") && row.contains("9:00:00.9 AM"),
         "{row}"
     );
     // Whole-second intervals stay uncluttered.

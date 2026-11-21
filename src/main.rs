@@ -634,6 +634,9 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
         chart_host::install_css(active_theme());
     }
     let data = Rc::new(RefCell::new(DashboardData {
+        present: sidescope::PresentOptions {
+            clock: config.clock,
+        },
         charts: chart_runtime
             .borrow()
             .as_ref()
@@ -1450,6 +1453,7 @@ fn shortcut_row(key: &str, description: &str) -> gtk::Box {
 
 #[derive(Default)]
 struct DashboardData {
+    present: sidescope::PresentOptions,
     charts: Vec<ChartEntry>,
     providers: Vec<Card>,
     local: Vec<Card>,
@@ -2335,6 +2339,8 @@ fn sync_chart_section(stack: &gtk::Box, is_wide: bool, data: &DashboardData) {
             sidescope::chart_view::CardLayout::Narrow
         },
         active_theme(),
+        data.present,
+        chart_host::SectionAnchor::Last,
     );
 }
 

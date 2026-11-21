@@ -52,6 +52,9 @@ pub struct CardIntent {
     /// Ranked bars only: the effective limit and its default of five.
     pub top_n: Option<usize>,
     pub bounded_percent: bool,
+    pub accumulate: bool,
+    pub style: crate::CardStyle,
+    pub plot_height: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -198,6 +201,19 @@ pub struct GroupRow {
     pub cells: Vec<Cell>,
     /// Sampled lines do not connect across these interval indices.
     pub breaks: Vec<usize>,
+    /// Running totals, one per interval, when the card accumulates.
+    pub cumulative: Option<Vec<CumulativeCell>>,
+}
+
+/// The running sum through one interval, from `sum_cells` over its prefix. A
+/// time hole between intervals has no cell and changes none of these fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CumulativeCell {
+    pub known_subtotal: Option<ChartDecimal>,
+    pub quality: Quality,
+    pub bound: Bound,
+    /// The interval is still open at its right edge.
+    pub open: bool,
 }
 
 impl GroupRow {
@@ -270,6 +286,9 @@ pub struct CardFacts {
     /// Every collapsed group key in key order, before ranking: display
     /// labels depend on the whole set.
     pub group_keys: Vec<Vec<(String, String)>>,
+    /// First interval whose running total is beyond the supported range; it
+    /// and every later cumulative cell have no value.
+    pub cumulative_overflow: Option<usize>,
 }
 
 struct Parts {
@@ -366,6 +385,9 @@ pub fn reduce_card(
         top_n: (card.kind == ChartKind::RankedBars)
             .then(|| card.top_n.map_or(DEFAULT_TOP_N, usize::from)),
         bounded_percent: card.bounded_percent,
+        accumulate: card.accumulate,
+        style: card.style,
+        plot_height: card.plot_height,
     };
     let parts = match (dataset, &metric) {
         (None, _) => Parts::of(Outcome::Unavailable {
@@ -381,6 +403,13 @@ pub fn reduce_card(
                 .collect(),
         )),
         (Some(dataset), Some(metric)) => evaluate(card, dataset, metric),
+    };
+    let mut parts = parts;
+    let cumulative_overflow = match (dataset, &metric) {
+        (Some(dataset), Some(metric)) if card.accumulate => {
+            accumulate_rows(&mut parts.rows, dataset, metric)
+        }
+        _ => None,
     };
     CardFacts {
         intent,
@@ -398,7 +427,66 @@ pub fn reduce_card(
         rows: parts.rows,
         details: parts.details,
         group_keys: parts.group_keys,
+        cumulative_overflow,
     }
+}
+
+/// Fills `cumulative` on every row of an interval-total card, with the same
+/// `sum_cells` rule as the headline: the running pseudo-cell joins the next
+/// cell, so quality only worsens and a hole (no cell) changes nothing. A
+/// gauge gets none. Returns the first overflowing interval over all rows.
+fn accumulate_rows(
+    rows: &mut [GroupRow],
+    dataset: &ChartDataset,
+    metric: &MetricDescriptor,
+) -> Option<usize> {
+    if metric.quantity != Quantity::IntervalTotal {
+        return None;
+    }
+    let window_end = dataset.request_window().end;
+    let mut first_overflow: Option<usize> = None;
+    for row in rows {
+        let mut running = Cell {
+            value: None,
+            quality: Quality::Complete,
+        };
+        let mut overflowed = false;
+        let mut cells = Vec::with_capacity(row.cells.len());
+        for (index, cell) in row.cells.iter().enumerate() {
+            let open = dataset.intervals()[index].end > window_end;
+            if !overflowed {
+                match sum_cells([&running, cell]) {
+                    Ok(sum) => {
+                        running = Cell {
+                            value: sum.known,
+                            quality: sum.quality,
+                        };
+                    }
+                    Err(_) => {
+                        overflowed = true;
+                        first_overflow = Some(first_overflow.map_or(index, |at| at.min(index)));
+                    }
+                }
+            }
+            cells.push(if overflowed {
+                CumulativeCell {
+                    known_subtotal: None,
+                    quality: running.quality,
+                    bound: Bound::Incomplete,
+                    open,
+                }
+            } else {
+                CumulativeCell {
+                    known_subtotal: running.value.clone(),
+                    quality: running.quality,
+                    bound: bound_of(running.quality, metric),
+                    open,
+                }
+            });
+        }
+        row.cumulative = Some(cells);
+    }
+    first_overflow
 }
 
 fn evaluate(card: &ChartCardConfig, dataset: &ChartDataset, metric: &MetricDescriptor) -> Parts {
@@ -640,6 +728,7 @@ fn reduced_row(
         observed,
         cells: group.cells,
         breaks: group.breaks,
+        cumulative: None,
     })
 }
 
@@ -702,6 +791,7 @@ fn rank(
             observed: None,
             cells,
             breaks: Vec::new(),
+            cumulative: None,
         });
     }
     shown.extend(unknown);

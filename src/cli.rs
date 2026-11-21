@@ -118,7 +118,16 @@ CONFIGURATION:
     id = \"example-card\"    Unique; source = \"example-metrics\"; metric = \"spend\"
     kind = \"time-series\"   or \"time-bars\" or \"ranked-bars\"
     title, summary, group_by = [..], top_n = 1..16, stack_by = \"dim\", bounded_percent = true
-  Chart cards appear below the other cards in live mode only; see docs/guide.md.
+    style = \"full\" or \"compact\"   plot_height = 48..400 (not ranked-bars)
+    accumulate = true      time-series of interval totals: draw the running sum
+  Chart cards appear in live mode only; they follow the other cards unless `layout` places them.
+
+  Top-level display keys (read at start; changing them needs a restart)
+    clock = \"12h\"          \"12h\" (default, AM/PM) or \"24h\"; machine timestamps are unchanged
+    layout = [\"charts\", \"anthropic\", \"cpu\"]  Order and show sections; unlisted ones are hidden
+                            but still collected. Ids: providers, a provider id, cpu, ram, network,
+                            disk, sensors, weather, air, charts
+    [cpu] cores = \"auto\"   \"auto\" (heatmap above 8 cores), \"grid\", \"heatmap\" or \"hidden\"
 
   [weather]                 Optional explicit location (no IP/GPS lookup; requires curl)
     latitude = 0.0

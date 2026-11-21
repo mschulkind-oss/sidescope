@@ -1,6 +1,7 @@
 //! Accessible names state kind, title, unit, range and freshness in words.
 
-use super::format::range_text;
+use super::format::range_text_with;
+use crate::ClockStyle;
 use crate::chart::config::ChartKind;
 use crate::chart::dataset::ChartDataset;
 use crate::chart::state::{SourceSnapshot, SourceStatus};
@@ -54,6 +55,7 @@ pub fn accessible_name(
     dataset: Option<&ChartDataset>,
     reading: Option<&str>,
     freshness: &str,
+    clock: ClockStyle,
 ) -> String {
     let mut parts = vec![format!("{}: {title}", kind_name(kind))];
     if let Some(unit) = unit {
@@ -62,7 +64,7 @@ pub fn accessible_name(
     if let Some(dataset) = dataset {
         parts.push(format!(
             "range {}",
-            range_text(&dataset.range(), dataset.timezone())
+            range_text_with(&dataset.range(), dataset.timezone(), clock)
         ));
     }
     if let Some(reading) = reading {

@@ -96,6 +96,9 @@ fn card(kind: ChartKind, metric: &str) -> ChartCardConfig {
         top_n: None,
         stack_by: None,
         bounded_percent: false,
+        style: sidescope::CardStyle::Full,
+        plot_height: None,
+        accumulate: false,
     }
 }
 
@@ -451,7 +454,7 @@ fn complete_sums_and_last_values_have_honest_headlines() {
         .cloned()
         .unwrap();
     assert_eq!(headline.label, "Total");
-    assert_eq!(headline.value, "6.00 USD");
+    assert_eq!(headline.value, "$6.00");
     assert_eq!(headline.note, None);
     drop(snapshot);
 
@@ -518,7 +521,7 @@ fn incomplete_totals_are_never_a_bare_total() {
     let model = model_at(&card(ChartKind::TimeSeries, "amount"), &snapshot);
     let headline = model.headline().unwrap();
     assert_eq!(headline.label, "Known amount · incomplete");
-    assert_eq!(headline.value, "0.150 USD");
+    assert_eq!(headline.value, "$0.150");
     assert!(
         !headline.value.starts_with("At least"),
         "producer did not declare nonnegative"
@@ -552,7 +555,7 @@ fn at_least_requires_declared_nonnegative_unknowns() {
         2,
     );
     let model = model_at(&card(ChartKind::TimeSeries, "amount"), &snapshot);
-    assert_eq!(model.headline().unwrap().value, "At least 3.00 USD");
+    assert_eq!(model.headline().unwrap().value, "At least $3.00");
     assert_eq!(model.headline().unwrap().label, "Known amount · incomplete");
 }
 
@@ -566,7 +569,7 @@ fn a_missing_cell_makes_the_sum_incomplete_with_its_known_subtotal() {
     let model = model_at(&card(ChartKind::TimeSeries, "amount"), &snapshot);
     let headline = model.headline().unwrap();
     assert_eq!(headline.label, "Known amount · incomplete");
-    assert_eq!(headline.value, "1.00 USD");
+    assert_eq!(headline.value, "$1.00");
 }
 
 // ---------- time series drawing ----------
@@ -855,7 +858,7 @@ fn table_rows_carry_the_exact_interval_with_offsets_including_the_25_hour_day() 
     assert_eq!(
         rows[3],
         vec![
-            "2026-11-01 00:00:00 -04:00 – 2026-11-02 00:00:00 -05:00",
+            "2026-11-01 12:00:00 AM -04:00 – 2026-11-02 12:00:00 AM -05:00",
             "All",
             "4.25",
             "complete",
@@ -863,7 +866,7 @@ fn table_rows_carry_the_exact_interval_with_offsets_including_the_25_hour_day() 
         ]
     );
     assert_eq!(rows[2][2], "0", "exact zero stays exact");
-    assert!(model.selection_readout(3).unwrap().contains("4.25 USD"));
+    assert!(model.selection_readout(3).unwrap().contains("$4.25"));
 }
 
 #[test]
@@ -1288,13 +1291,13 @@ fn info_lines_describe_the_source_without_arguments() {
     for expected in [
         "Source: example-metrics",
         "Command: example-chart-data",
-        "Last attempt: 2026-11-20 12:00:00 +00:00",
-        "Last success: 2026-11-20 12:00:00 +00:00 (0 s ago)",
-        "Next retry: 2026-11-20 12:00:30 +00:00",
+        "Last attempt: 2026-11-20 12:00:00 PM +00:00",
+        "Last success: 2026-11-20 12:00:00 PM +00:00 (0 s ago)",
+        "Next retry: 2026-11-20 12:00:30 PM +00:00",
         "Latency: 42 ms",
         "Source revision: sample-7",
         "Collected through: unknown",
-        "Returned range: 2026-11-20 12:00:00 +00:00 – 2026-11-20 12:02:00 +00:00",
+        "Returned range: 2026-11-20 12:00:00 PM +00:00 – 2026-11-20 12:02:00 PM +00:00",
         "Notice: Synthetic example; the second interval has an unknown remainder.",
     ] {
         assert!(lines.contains(expected), "missing {expected:?} in\n{lines}");
@@ -1311,7 +1314,7 @@ fn accessible_names_state_kind_title_unit_range_and_freshness() {
     for part in [
         "Ranked bars: By project",
         "unit USD",
-        "range 2026-11-20 12:00–12:02 UTC",
+        "range 2026-11-20 12:00 PM–12:02 PM UTC",
         "fresh, updated 0 s ago",
     ] {
         assert!(name.contains(part), "{name:?} lacks {part:?}");
@@ -1593,7 +1596,7 @@ fn a_sampled_gauge_headline_is_a_last_observed_instant_never_current() {
     assert_eq!(headline.value, "13.00%");
     assert_eq!(
         headline.note.as_deref(),
-        Some("as of 2026-11-20 11:15:00 +00:00")
+        Some("as of 2026-11-20 11:15:00 AM +00:00")
     );
     let text = format!("{headline:?}{:?}", model.badges());
     assert!(!text.contains("so far") && !text.contains("Latest") && !text.contains("current"));
@@ -1624,8 +1627,40 @@ fn a_sampled_headline_marks_an_incomplete_reading_and_a_null_newest() {
     assert_eq!(headline.value, "12.50%");
     assert_eq!(
         headline.note.as_deref(),
-        Some("as of 2026-11-20 11:00:00 +00:00 · newest reading was not reported")
+        Some("as of 2026-11-20 11:00:00 AM +00:00 · newest reading was not reported")
     );
+    // Typed marks: the older observation stays the value with one `last known`.
+    use sidescope::chart_view::{QualityGlyph, TemporalWord};
+    assert_eq!(headline.mark.word, Some(TemporalWord::LastKnown));
+    assert_eq!(headline.mark.glyph, None);
+    // A last-known observation that is itself Partial: one glyph, one word.
+    let partial_last = sampled_with(&[
+        ("\"values\":[\"12.5\",\"13\"]", "\"values\":[\"12.5\",null]"),
+        (
+            "\"quality\":[\"complete\",\"complete\"]",
+            "\"quality\":[\"partial\",\"missing\"]",
+        ),
+    ]);
+    let mark = model_at(&sampled_card(ChartKind::TimeSeries), &partial_last)
+        .headline()
+        .unwrap()
+        .mark;
+    assert_eq!(mark.glyph, Some(QualityGlyph::Incomplete));
+    assert_eq!(mark.word, Some(TemporalWord::LastKnown));
+    // No observation at all: no value and no mark.
+    let none = sampled_with(&[
+        ("\"values\":[\"12.5\",\"13\"]", "\"values\":[null,null]"),
+        (
+            "\"quality\":[\"complete\",\"complete\"]",
+            "\"quality\":[\"missing\",\"missing\"]",
+        ),
+    ]);
+    let headline = model_at(&sampled_card(ChartKind::TimeSeries), &none)
+        .headline()
+        .cloned()
+        .unwrap();
+    assert_eq!(headline.value, "No known value");
+    assert_eq!(headline.mark, Default::default());
 }
 
 #[test]
@@ -1659,19 +1694,19 @@ fn sampled_details_and_readouts_give_the_instant_and_never_so_far() {
         &fixture_snapshot("sampled-gauge.json"),
     );
     let rows = model.table_rows();
-    assert_eq!(rows[0][0], "2026-11-20 11:00:00 +00:00");
-    assert_eq!(rows[1][0], "2026-11-20 11:15:00 +00:00");
+    assert_eq!(rows[0][0], "2026-11-20 11:00:00 AM +00:00");
+    assert_eq!(rows[1][0], "2026-11-20 11:15:00 AM +00:00");
     assert_eq!(rows[1][3], "complete");
     assert!(
         model
             .selection_readout(1)
             .unwrap()
-            .starts_with("2026-11-20 11:15:00 +00:00")
+            .starts_with("2026-11-20 11:15:00 AM +00:00")
     );
     assert!(
         model
             .accessible_name()
-            .contains("last reading 2026-11-20 11:15:00 +00:00")
+            .contains("last reading 2026-11-20 11:15:00 AM +00:00")
     );
 }
 

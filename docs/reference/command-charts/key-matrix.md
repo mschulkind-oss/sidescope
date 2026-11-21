@@ -50,12 +50,17 @@ Rules:
 | top_n | integer | no | 5 | 1 to 16 |  | `5` | Ranked-bars only: named rows kept before the rest fold into Other. |
 | stack_by | string | no |  |  |  | `"model"` | Time-bars only: one dimension to stack; a non-empty group_by must equal it. |
 | bounded_percent | boolean | no | false |  |  | `true` | Draw the axis 0 to 100; only for metrics whose unit is "percent". |
+| style | enum | no | full | full \| compact |  | `"compact"` | Compact shows the title, one large headline and the plot; the caption and notes move to Info. |
+| plot_height | integer | no | 120 | 48 to 400 |  | `120` | Plot height in pixels; not for ranked-bars, whose height follows its rows. |
+| accumulate | boolean | no | false |  |  | `true` | Time-series only: draw the running sum over the range, ending at the headline. |
 
 Rules:
 
 - top_n is only for ranked-bars cards; stack_by is only for time-bars cards.
 - summary sum needs an interval_total metric and last needs a gauge.
 - bounded_percent needs a metric whose unit is exactly "percent".
+- plot_height is 48 to 400 and not for ranked-bars cards.
+- accumulate is only for time-series cards over an interval_total metric with summary sum.
 - group_by names are unique.
 - For columns-v1 sources the metric, summary, group_by and stack_by are checked against the mapping at load; for native sources they are checked against the first answer and a mismatch is a refused card.
 - Card ids are unique and every card names an existing source.

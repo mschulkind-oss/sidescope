@@ -2,6 +2,7 @@
 title: "Compact dashboard design"
 date: 2026-11-21
 status: accepted
+stage: DECIDED
 tags: [design, dashboard, charts, cpu, clock]
 summary: "Decided behavior for compact CPU cores, ordered and hidden dashboard sections, compact chart cards, grouped money and counts, cumulative interval-total lines and the 12-hour clock default; previous-day comparison is an explicit follow-up."
 ---
@@ -19,6 +20,8 @@ This document decides behavior for the [compact dashboard request](../requests/c
 | Requests 1 to 5 and the 12-hour clock ruling | Decided here, not built |
 | Request 6, previous-day comparison | Optional follow-up (section 9), not built, not promised |
 | Stale mark beside a recent fetch time | Unconfirmed; no change. If reproduced it gets its own failing regression first |
+
+Status evidence, 2026-11-21: behavior is decided and accepted. Both bugs are fixed and protected by regressions at `a581e1e` and `d9a9d59`. Requests 1 to 5 and the 12-hour clock are not built. An earlier `just done` run exited 101 and its diagnostic was lost; a later green run does not explain it.
 
 Presentation and layout only. The producer, the chart wire contract, sources, mappings, command execution and every machine-readable timestamp are unchanged. Configuration is read once at start, so every new key takes effect on restart; no reload is added.
 
@@ -92,14 +95,15 @@ Busiest-N rows were rejected: rows would reorder on every sample and most cores 
 | Id | Section |
 | :--- | :--- |
 | `providers` | Every enabled provider card not named individually, in today's order |
-| a provider id, such as `anthropic` | That provider's card |
+| a provider id from the static label table, such as `anthropic` | That provider's card |
 | `cpu`, `ram`, `network`, `disk`, `sensors`, `weather`, `air` | That built-in card |
 | `charts` | All chart cards, contiguous, in `chart_cards` order |
 
 - Absent `layout`: today's order exactly (providers, CPU, memory, network, disk, sensors, weather, air, charts).
 - Present `layout`: listed sections appear in list order; every unlisted section is hidden.
 - A listed section with nothing to show (a provider that is not enabled, no sensors, no chart cards) is valid and renders nothing.
-- Empty, unknown and duplicate entries are configuration errors (section 2). A provider id is validated against the same known set as `enabled`.
+- Empty, unknown and duplicate entries are configuration errors (section 2). The valid ids are a closed static set: `providers`, `charts`, the built-in card ids, and the provider ids in the static display-label table (`PROVIDER_LABELS`), which includes `anthropic`. Nothing is discovered or queried to validate `layout`.
+- `enabled` is unchanged: it accepts any nonempty provider id, and the installed `ai-usagebar` decides the inventory. An enabled provider that is not in the static table cannot be named in `layout`; it displays through `providers`. A `layout` that names providers individually and omits `providers` therefore hides every other enabled provider, by the unlisted-means-hidden rule. The unknown-id error lists the valid ids and says that other providers appear through `providers`.
 - Order and hiding are display only. Collectors, provider fetches and chart sources run exactly as they do today, including for hidden sections, and `sidescope charts` is unaffected. The key documentation says that hiding does not stop collection.
 
 Placement and reconciliation:
@@ -131,13 +135,16 @@ The mark is chosen from `SummaryFacts` (`bound`, `quality`, `includes_open_inter
 | Exact, open interval included | `$1,250` and a small muted `so far` | includes the current interval, so far |
 | At least (nonnegative unknown) | `≥ $1,250` | at least; known amount, incomplete |
 | Incomplete (unknown of either sign) | `$1,250 *` | known amount, incomplete |
-| No value (missing, or newest gauge reading null) | `—` | no value; never `0` |
+| No value (a sum with no known amount, or a gauge with no observation at all) | `—` | no value; never `0` |
 | Observed zero | `$0` | Total |
 | Signed negative | `−$12.50` | unchanged |
-| Gauge, sampled | latest reading, such as `42%`; never `so far` | unchanged |
+| Gauge, sampled, newest reading present | that reading, such as `42%`; never `so far` | unchanged |
+| Gauge, newest reading null, an older observation exists | the selected last observed value and a small muted `last known`, such as `42%` `last known` | last observed value, its observation instant in the configured clock style, and that the newest reading is null; never worded as current |
 | Estimate | no mark | fixed source-reported estimate line, as today |
 | Stale | value plus the existing stale badge beside the title | unchanged |
 | Failed, unavailable, empty | `—`; the existing banner or message stays visible above the plot | unchanged |
+
+The face value has two slots, each used at most once: a quality glyph (`≥` or a trailing `*`) and a muted temporal word (`so far` or `last known`). The two words never coincide, because a sampled gauge is never `so far`. When a last-known gauge observation is itself Partial, the face reads `42% *` `last known`: one glyph, one word, no extra line. The observation and `newest_is_null` facts are the reducer's existing ones, unchanged, and are the same in the full style, Details, Info and the accessible name. A stale source is independent and keeps its badge.
 
 The `incomplete` badge is dropped from the compact face because the mark carries it; standing badges such as stale remain. Banners and messages are never hidden, so an ordinary error is explained on the face in both styles.
 
@@ -167,9 +174,15 @@ A single icon `MenuButton` at the end of row one replaces the two buttons. It is
 `accumulate = true` draws, for each series of a time-series card over an interval-total metric, the running sum over the range. The summary is `sum`.
 
 - **Where:** `reduce_card` adds, beside each row's untouched `cells`, a list of cumulative cells: known subtotal (exact), quality and bound through that interval, produced by the same summing rules as `sum_cells` applied to prefixes. The renderer converts to `f64` for geometry only.
-- **Invariant:** for one series, the last cumulative cell's subtotal and bound equal the summary's known subtotal and bound, as exact decimals. With `group_by`, the per-series endpoints sum to the headline.
-- **Placement:** each point sits at the end of its interval. The line starts at zero at the first interval's start only when the first cell is known. The open interval's point sits at collected-through when present, otherwise now, clamped to the interval; it is never drawn in the future.
-- **Unknowns:** a missing cell, a partial cell or a hole between non-touching intervals adds only what is known, shows a gap marker at that interval, and makes the line from there on a dashed known-subtotal line. Leading unknown cells draw nothing until the first known value, so no false zero appears. All cells unknown: no line, existing message.
+- **Invariant:** for one series, the last cumulative cell's subtotal, quality and bound equal the summary's known subtotal, quality and bound, as exact decimals. This holds with time holes in the range, because a hole changes none of them. With `group_by`, the per-series endpoints sum to the headline.
+- **Placement:** each point sits at the end of its interval. The line starts at zero at the first interval's start only when the first cell has a value. The open interval's point sits at collected-through when present, otherwise now, clamped to the interval; it is never drawn in the future.
+- **Declared unknowns:** only a cell the dataset declares Partial or Missing changes prefix quality and bound, by the same rules as the headline sum.
+  - A Partial cell adds its known value. Its point is drawn at the interval's end with a marker, and the line from that point on is a dashed known-subtotal line.
+  - A Missing cell adds nothing and has no point. A gap marker sits at its interval, the line is not connected across it, and it resumes dashed at the next cell that has a value.
+  - Leading Missing cells draw nothing; the line starts, dashed, at the first cell that has a value. No false zero appears.
+  - Every cell without a value: no line, existing message.
+- **Time holes:** a span between non-touching intervals has no declared cell. It is not data and not an unknown: it adds nothing and leaves prefix value, quality and bound unchanged, so declared Complete cells around a hole still give a Complete, Exact running total. The line is not connected across the hole. It ends at the earlier interval's end and resumes at the later interval's start at the same running value, in the same style it had before the hole. No gap marker, no zero cell and no Details row is invented for a hole; the producer is not required to return empty intervals.
+- **Declared zero:** a Complete cell whose value is zero is an observed zero and draws a flat segment in the current style.
 - **Overflow:** when `checked_add` refuses, cumulative cells from that interval on have no value, the line stops there, and the card shows a visible message that the running total exceeds the supported range.
 - **Evidence:** Details keeps the original per-interval rows and temporal marks and adds a running-total column. A readout reads `Through 3:00 PM · $412 · this interval $18`.
 - **CLI proof:** the report's intent block lists `accumulate`, `style` and `plot_height`; rows carry the cumulative cells; a test asserts the final cumulative value equals the summary and the `display` headline.
@@ -201,7 +214,7 @@ These were not read from source for this document. Each changes mechanics only, 
 | :--- | :--- |
 | A1 | The chart section can be packed as a full-width band between two density-plan groups; how the screen-fit budget counts it today is unverified |
 | A2 | The demo dashboard's core count is unverified; scenarios pinning grid geometry may need explicit `grid` |
-| A3 | `enabled` is the list of enabled provider ids and has a known-id check that `layout` can reuse |
+| A3 | Resolved, and the original assumption was false: `enabled` accepts any nonempty provider id and has no known-id check. `layout` validates provider ids against the static display-label table instead (section 5) |
 | A4 | The report accepts additive intent and row fields without a version bump |
 | A5 | Weather and other clock surfaces beyond the footer are found by search during planning |
 | A6 | Badges other than `incomplete` are standing badges; Details precision stays as it is |

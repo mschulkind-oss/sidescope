@@ -130,6 +130,9 @@ fn check_report(invocation: &Invocation, loaded: &Loaded) -> Result<Report, Repo
             origin,
         },
         config: loaded.block.clone(),
+        options: crate::PresentOptions {
+            clock: loaded.config.clock,
+        },
         scope: &scope,
         evals,
         show_argv: invocation.show_argv,
@@ -224,6 +227,9 @@ fn replay_report(invocation: &Invocation, loaded: &Loaded) -> Result<Report, Rep
         verb: Verb::Replay,
         clock,
         config: loaded.block.clone(),
+        options: crate::PresentOptions {
+            clock: loaded.config.clock,
+        },
         scope: &scope,
         evals,
         show_argv: invocation.show_argv,
@@ -373,6 +379,9 @@ fn run_report(invocation: &Invocation, loaded: &Loaded) -> Result<Report, Report
             origin: "wall",
         },
         config: loaded.block.clone(),
+        options: crate::PresentOptions {
+            clock: loaded.config.clock,
+        },
         scope: &scope,
         evals,
         show_argv: invocation.show_argv,

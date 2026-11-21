@@ -82,6 +82,9 @@ fn card(kind: ChartKind, metric: &str) -> ChartCardConfig {
         top_n: None,
         stack_by: None,
         bounded_percent: false,
+        style: sidescope::CardStyle::Full,
+        plot_height: None,
+        accumulate: false,
     }
 }
 
@@ -321,7 +324,7 @@ fn the_cli_report_says_exact_and_so_far_once_for_a_known_open_total() {
     assert_eq!(card["intervals"]["partial"], 0);
     let display = &card["display"];
     assert_eq!(display["headline"]["label"], "Total");
-    assert_eq!(display["headline"]["value"], "2400 USD");
+    assert_eq!(display["headline"]["value"], "$2,400");
     assert_eq!(display["badges"], json!([]));
     assert!(display["footnote"].is_null());
     let text = display.to_string();

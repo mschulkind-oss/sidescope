@@ -4,14 +4,18 @@ pub mod chart_mapping;
 pub mod chart_runtime;
 pub mod chart_view;
 pub mod cli;
+pub mod clock;
+pub mod cpu_cores;
 pub mod dashboard;
 pub mod density;
+pub mod layout;
 pub mod plot;
 pub mod process;
 pub mod sensors;
 pub mod theme;
 pub mod weather;
 
+pub use clock::ClockStyle;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::Path;
@@ -113,7 +117,7 @@ impl SectionBody {
 /// Display labels for the agents this build names by hand. Membership comes from
 /// the report, not from this list: an agent ai-usagebar reports that is missing
 /// here still renders, labelled from the report itself.
-const PROVIDER_LABELS: &[(&str, &str)] = &[
+pub(crate) const PROVIDER_LABELS: &[(&str, &str)] = &[
     ("openrouter", "OPENROUTER"),
     ("deepseek", "DEEPSEEK"),
     ("anthropic", "CLAUDE"),
@@ -125,7 +129,7 @@ const PROVIDER_LABELS: &[(&str, &str)] = &[
 
 /// The agent an entry id belongs to: `anthropic` for `anthropic`, `anthropic` for
 /// `anthropic@work`.
-fn base_target(entry_id: &str) -> &str {
+pub(crate) fn base_target(entry_id: &str) -> &str {
     entry_id.split('@').next().unwrap_or(entry_id)
 }
 
@@ -155,6 +159,57 @@ pub struct AppConfig {
     pub chart_sources: Vec<chart::config::ChartSourceConfig>,
     #[serde(default)]
     pub chart_cards: Vec<chart::config::ChartCardConfig>,
+    /// Displayed clock style; machine timestamps are never affected.
+    #[serde(default)]
+    pub clock: ClockStyle,
+    #[serde(default)]
+    pub cpu: CpuConfig,
+    /// Ordered section ids; absent keeps the legacy order.
+    pub layout: Option<Vec<String>>,
+}
+
+/// Presentation options shared by every human-facing chart text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PresentOptions {
+    pub clock: ClockStyle,
+}
+
+/// How per-core CPU load is shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum CpuCores {
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "grid")]
+    Grid,
+    #[serde(rename = "heatmap")]
+    Heatmap,
+    #[serde(rename = "hidden")]
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CpuConfig {
+    #[serde(default)]
+    pub cores: CpuCores,
+}
+
+/// Face of a chart card.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum CardStyle {
+    #[default]
+    #[serde(rename = "full")]
+    Full,
+    #[serde(rename = "compact")]
+    Compact,
+}
+
+/// Latest reading of one logical core; `None` is unsampled, never zero.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoreReading {
+    pub core: usize,
+    pub percent: Option<u8>,
 }
 
 /// A configuration failure; `key` is set only for a chart table or key.
@@ -196,6 +251,9 @@ pub fn parse_config_detailed(source: &str) -> Result<AppConfig, ConfigIssue> {
         location.validate().map_err(plain)?;
     }
     config.sensors.validate().map_err(plain)?;
+    if let Some(ids) = &config.layout {
+        layout::parse_layout(ids)?;
+    }
     chart::config::validate_chart_config_detailed(&config.chart_sources, &config.chart_cards)
         .map_err(|issue| ConfigIssue {
             message: issue.rendered().to_string(),
@@ -272,6 +330,7 @@ fn missing_card(id: &str) -> Card {
         graphs: vec![],
         weather: None,
         note: String::new(),
+        cores: Vec::new(),
     }
 }
 
@@ -286,6 +345,8 @@ pub struct Card {
     pub graphs: Vec<Graph>,
     pub weather: Option<weather::WeatherDisplay>,
     pub note: String,
+    /// Typed per-core readings; empty for every non-CPU card.
+    pub cores: Vec<CoreReading>,
 }
 
 /// How a quota's usage compares with the elapsed fraction of its reset window.
@@ -871,6 +932,7 @@ fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<V
                     .unwrap_or_else(|| "Usage overview".into()),
                 state,
                 weather: None,
+                cores: Vec::new(),
                 graphs: vec![],
                 note: {
                     let mut note = report_note(entry, balance_only || spend_only, now_unix);

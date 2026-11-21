@@ -5,13 +5,14 @@
 
 use gtk::prelude::*;
 use serde_json::{Value, json};
+use sidescope::PresentOptions;
 use sidescope::chart::config::{ChartCardConfig, ChartSourceConfig, resolve_request};
 use sidescope::chart::dataset::parse_native_snapshot;
 use sidescope::chart::error::{ChartError, ChartErrorKind};
 use sidescope::chart::state::{SourceInfo, SourceSnapshot};
 use sidescope::chart::time::Timestamp;
 use sidescope::chart_view::{
-    CardLayout, ChartPalette, build_model, card_widget, css, update_card_widget,
+    CardLayout, ChartPalette, build_model_with, card_widget, css, update_card_widget,
 };
 use sidescope::theme::Theme;
 use std::cell::RefCell;
@@ -128,10 +129,28 @@ fn heading(count: usize) -> gtk::Box {
     section
 }
 
-/// Brings the chart section of `stack` up to date and places it last. Existing
-/// card widgets are updated in place, so an open Details popover and keyboard
-/// focus survive; nothing is rebuilt unless the card list changed.
-pub fn sync_charts(stack: &gtk::Box, entries: &[ChartEntry], layout: CardLayout, theme: &Theme) {
+/// Where the chart section sits in its stack. `First` and `After` are used
+/// once `layout` places the section; until then only `Last` is constructed.
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub enum SectionAnchor<'a> {
+    Last,
+    First,
+    /// Directly after this sibling widget.
+    After(&'a gtk::Widget),
+}
+
+/// Brings the chart section of `stack` up to date and places it at `anchor`.
+/// Existing card widgets are updated in place, so an open Details popover and
+/// keyboard focus survive; nothing is rebuilt unless the card list changed.
+pub fn sync_charts(
+    stack: &gtk::Box,
+    entries: &[ChartEntry],
+    layout: CardLayout,
+    theme: &Theme,
+    options: PresentOptions,
+    anchor: SectionAnchor<'_>,
+) {
     let key = stack.as_ptr() as usize;
     if entries.is_empty() {
         SECTIONS.with_borrow_mut(|sections| {
@@ -160,8 +179,21 @@ pub fn sync_charts(stack: &gtk::Box, entries: &[ChartEntry], layout: CardLayout,
         let attached = section.widget.parent().is_some();
         if !attached {
             stack.append(&section.widget);
-        } else if stack.last_child().as_ref() != Some(section.widget.upcast_ref()) {
-            stack.reorder_child_after(&section.widget, stack.last_child().as_ref());
+        }
+        // reorder_child_after moves the existing widget; it is never removed
+        // and re-added, so focus and open popovers survive.
+        let widget: &gtk::Widget = section.widget.upcast_ref();
+        match anchor {
+            SectionAnchor::Last if stack.last_child().as_ref() != Some(widget) => {
+                stack.reorder_child_after(&section.widget, stack.last_child().as_ref());
+            }
+            SectionAnchor::First if stack.first_child().as_ref() != Some(widget) => {
+                stack.reorder_child_after(&section.widget, None::<&gtk::Widget>);
+            }
+            SectionAnchor::After(previous) if widget.prev_sibling().as_ref() != Some(previous) => {
+                stack.reorder_child_after(&section.widget, Some(previous));
+            }
+            _ => {}
         }
         if section
             .last
@@ -177,7 +209,7 @@ pub fn sync_charts(stack: &gtk::Box, entries: &[ChartEntry], layout: CardLayout,
                 entry
                     .snapshot
                     .as_ref()
-                    .map(|snapshot| build_model(&entry.card, snapshot, clock(entry)))
+                    .map(|snapshot| build_model_with(&entry.card, snapshot, clock(entry), options))
             })
             .collect();
         let same_cards = section.cards.len() == entries.len()
@@ -679,7 +711,12 @@ mod tests {
             assert!(!entries.is_empty(), "{scenario}");
             for entry in &entries {
                 let snapshot = entry.snapshot.as_ref().expect("snapshot");
-                build_model(&entry.card, snapshot, entry.now.unwrap());
+                build_model_with(
+                    &entry.card,
+                    snapshot,
+                    entry.now.unwrap(),
+                    Default::default(),
+                );
             }
         }
         assert!(demo_entries("charts-unknown").is_none());

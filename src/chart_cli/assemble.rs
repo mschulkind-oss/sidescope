@@ -17,6 +17,7 @@ pub struct Assembly<'a> {
     pub verb: Verb,
     pub clock: ClockBlock,
     pub config: ConfigBlock,
+    pub options: crate::PresentOptions,
     pub scope: &'a Scope<'a>,
     pub evals: Vec<SourceEval<'a>>,
     pub show_argv: bool,
@@ -100,7 +101,7 @@ pub fn assemble(a: Assembly<'_>) -> Report {
                 if outcome_fails(&facts.outcome) {
                     *failed_cards.entry(card.source.as_str()).or_default() += 1;
                 }
-                card_block(&facts, page)
+                card_block(&facts, page, a.options)
             }
             None => {
                 let blank = blank_snapshot(eval.config);

@@ -251,7 +251,7 @@ pub const SOURCE_RULES: [&str; 5] = [
     "Source ids are unique.",
 ];
 
-pub const CARD_KEYS: [KeyDescriptor; 10] = [
+pub const CARD_KEYS: [KeyDescriptor; 13] = [
     key(
         "id",
         "string",
@@ -340,12 +340,47 @@ pub const CARD_KEYS: [KeyDescriptor; 10] = [
             "Draw the axis 0 to 100; only for metrics whose unit is \"percent\".",
         )
     },
+    KeyDescriptor {
+        choices: &["full", "compact"],
+        default: Some("full"),
+        ..key(
+            "style",
+            "enum",
+            false,
+            "\"compact\"",
+            "Compact shows the title, one large headline and the plot; the caption and notes move to Info.",
+        )
+    },
+    KeyDescriptor {
+        min: Some(48),
+        max: Some(400),
+        default: Some("120"),
+        ..key(
+            "plot_height",
+            "integer",
+            false,
+            "120",
+            "Plot height in pixels; not for ranked-bars, whose height follows its rows.",
+        )
+    },
+    KeyDescriptor {
+        default: Some("false"),
+        ..key(
+            "accumulate",
+            "boolean",
+            false,
+            "true",
+            "Time-series only: draw the running sum over the range, ending at the headline.",
+        )
+    },
 ];
 
-pub const CARD_RULES: [&str; 6] = [
+pub const CARD_RULES: [&str; 8] = [
     "top_n is only for ranked-bars cards; stack_by is only for time-bars cards.",
     "summary sum needs an interval_total metric and last needs a gauge.",
     "bounded_percent needs a metric whose unit is exactly \"percent\".",
+    "plot_height is 48 to 400 and not for ranked-bars cards.",
+    "accumulate is only for time-series cards over an interval_total metric with summary sum.",
     "group_by names are unique.",
     "For columns-v1 sources the metric, summary, group_by and stack_by are checked against the mapping at load; for native sources they are checked against the first answer and a mismatch is a refused card.",
     "Card ids are unique and every card names an existing source.",

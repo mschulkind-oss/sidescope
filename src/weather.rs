@@ -134,12 +134,16 @@ pub struct WeatherDisplay {
 }
 impl WeatherDisplay {
     pub fn hourly_description(&self) -> String {
+        self.hourly_description_with(crate::ClockStyle::default())
+    }
+    pub fn hourly_description_with(&self, style: crate::ClockStyle) -> String {
         self.hours
             .iter()
             .map(|h| {
                 format!(
                     "{} {} · {}",
-                    &h.time[11..16],
+                    crate::clock::iso_local_clock_text(style, &h.time)
+                        .unwrap_or_else(|| h.time.clone()),
                     h.temperature
                         .map(|n| temperature_text(Some(n), self.units))
                         .unwrap_or_else(|| "Temperature unavailable".into()),
@@ -478,7 +482,7 @@ mod tests {
         assert!(
             display
                 .hourly_description()
-                .starts_with("12:00 Temperature unavailable · Conditions unavailable")
+                .starts_with("12:00 PM Temperature unavailable · Conditions unavailable")
         );
         v["daily"]["temperature_2m_min"][0] = 100.into();
         v["daily"]["temperature_2m_max"][0] = 10.into();

@@ -79,6 +79,9 @@ fn card(kind: ChartKind) -> ChartCardConfig {
         top_n: None,
         stack_by: None,
         bounded_percent: false,
+        style: sidescope::CardStyle::Full,
+        plot_height: None,
+        accumulate: false,
     }
 }
 
@@ -467,6 +470,9 @@ fn sampled_gauges_refuse_time_bars_but_not_ranked_bars() {
 fn bounded_percent_needs_a_percent_unit() {
     let config = ChartCardConfig {
         bounded_percent: true,
+        style: sidescope::CardStyle::Full,
+        plot_height: None,
+        accumulate: false,
         ..card(ChartKind::TimeSeries)
     };
     let spec = Spec {

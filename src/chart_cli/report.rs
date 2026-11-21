@@ -3,6 +3,7 @@
 //! display text.
 
 use super::args::DetailsRequest;
+use crate::PresentOptions;
 use crate::chart::config::{ChartCardConfig, ChartKind};
 use crate::chart::dataset::{ChartDataset, Quality, Quantity, UnknownContribution};
 use crate::chart::facts::{
@@ -11,7 +12,7 @@ use crate::chart::facts::{
 };
 use crate::chart::reduce::Reduction;
 use crate::chart::schema::{CHECKS, REPORT_LIMIT_BYTES, REPORT_SCHEMA_ID};
-use crate::chart_view::{PlotModel, present_card};
+use crate::chart_view::{PlotModel, present_card_with};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -229,6 +230,9 @@ pub struct IntentBlock {
     pub stack_by: Option<String>,
     pub top_n: Option<usize>,
     pub bounded_percent: bool,
+    pub accumulate: bool,
+    pub style: &'static str,
+    pub plot_height: Option<u16>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -318,6 +322,17 @@ pub struct RowBlock {
     pub exact: Option<String>,
     pub known_subtotal: Option<String>,
     pub quality: &'static str,
+    /// Running totals per interval; present only when the card accumulates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cumulative: Option<Vec<CumulativeBlock>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CumulativeBlock {
+    pub known_subtotal: Option<String>,
+    pub quality: &'static str,
+    pub bound: &'static str,
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -397,6 +412,8 @@ pub struct CardBlock {
     pub intervals: Option<IntervalsBlock>,
     pub groups: Option<GroupsBlock>,
     pub rows: Vec<RowBlock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cumulative_overflow: Option<usize>,
     pub details: Option<DetailsBlock>,
     pub display: Option<DisplayBlock>,
     pub drawing: Option<DrawingBlock>,
@@ -585,6 +602,12 @@ fn intent_block(intent: &CardIntent) -> IntentBlock {
         stack_by: intent.stack_by.clone(),
         top_n: intent.top_n,
         bounded_percent: intent.bounded_percent,
+        accumulate: intent.accumulate,
+        style: match intent.style {
+            crate::CardStyle::Full => "full",
+            crate::CardStyle::Compact => "compact",
+        },
+        plot_height: intent.plot_height,
     }
 }
 
@@ -660,8 +683,12 @@ fn axis(model: &crate::chart_view::ChartCardModel) -> Option<AxisBlock> {
 }
 
 /// The report block of an evaluated card: typed facts, then the model's text.
-pub fn card_block(facts: &CardFacts, page: Option<&DetailsRequest>) -> CardBlock {
-    let model = present_card(facts);
+pub fn card_block(
+    facts: &CardFacts,
+    page: Option<&DetailsRequest>,
+    options: PresentOptions,
+) -> CardBlock {
+    let model = present_card_with(facts, options);
     CardBlock {
         id: facts.intent.id.clone(),
         source: facts.intent.source.clone(),
@@ -708,8 +735,20 @@ pub fn card_block(facts: &CardFacts, page: Option<&DetailsRequest>) -> CardBlock
                 exact: decimal(row.exact()),
                 known_subtotal: decimal(row.known_subtotal()),
                 quality: quality_name(row.quality),
+                cumulative: row.cumulative.as_ref().map(|cells| {
+                    cells
+                        .iter()
+                        .map(|cell| CumulativeBlock {
+                            known_subtotal: decimal(cell.known_subtotal.as_ref()),
+                            quality: quality_name(cell.quality),
+                            bound: bound_name(cell.bound),
+                            open: cell.open,
+                        })
+                        .collect()
+                }),
             })
             .collect(),
+        cumulative_overflow: facts.cumulative_overflow,
         details: Some(details_block(facts, page)),
         display: Some(DisplayBlock {
             title: model.title().to_string(),
@@ -747,6 +786,7 @@ pub fn not_evaluated_block(card: &ChartCardConfig, intent: &CardIntent, why: Str
         intervals: None,
         groups: None,
         rows: Vec::new(),
+        cumulative_overflow: None,
         details: None,
         display: None,
         drawing: None,
