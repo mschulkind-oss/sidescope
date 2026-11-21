@@ -23,6 +23,10 @@ This is a routing table, not a feature catalog or a progress log. Details live i
 
 1. [Verify command charts on the host](docs/tasks/command-charts.md) — the shipped charts, the headless [authoring tools](docs/reference/command-charts/authoring-tools.md) and the two quota wrappers are verified with synthetic commands and fixtures only; the real collector and producer, desktop, screen reader and unexplained visual failure remain in the [QA record](docs/qa/command-charts.md#not-verified).
 
+## Compact dashboard
+
+1. [Build the compact dashboard](docs/tasks/compact-dashboard.md) — the accepted [design](docs/design/compact-dashboard.md) and [plan](docs/design/compact-dashboard-plan.md) split into a serial foundation, two parallel lanes and a serial integration.
+
 ## ▶️ Actionable
 
 | # | Next agent action | Doc | Stops at |
