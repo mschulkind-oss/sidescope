@@ -2,15 +2,19 @@ use adw::prelude::*;
 use glib::translate::{ToGlibPtr, ToGlibPtrMut};
 use gtk::glib;
 use sidescope::{
-    AppConfig, Card, CardMetric, CardState, Graph, Pace, chart_mapping,
+    AppConfig, Card, CardMetric, CardState, ClockStyle, CpuCores, Graph, Pace, chart_mapping,
     chart_runtime::ChartRuntime,
     cli::{Command, LaunchMode, find_in_path, help_text, parse_args, run_doctor},
-    config_path, dashboard,
+    config_path,
+    cpu_cores::{CoreView, core_view},
+    dashboard,
     density::{self, Density},
+    layout::{Arrangement, Section, arrange, parse_layout},
     load_config_at, pace_context, pack_columns, plot, process, sensors, theme, visible_cards,
     weather,
 };
 mod chart_host;
+mod cpu_heatmap;
 
 use chart_host::ChartEntry;
 use std::sync::mpsc;
@@ -224,11 +228,21 @@ fn report_check_text(state: ReportCheck<'_>) -> String {
     }
 }
 
-fn local_check_time() -> String {
+/// The local wall clock in the configured style, e.g. `3:04:05 PM`.
+fn local_check_time(clock: ClockStyle) -> String {
     glib::DateTime::now_local()
         .ok()
-        .and_then(|now| now.format("%H:%M:%S").ok())
-        .map(|time| time.to_string())
+        .map(|now| {
+            sidescope::clock::clock_text(
+                clock,
+                sidescope::clock::ClockParts {
+                    hour: now.hour() as u8,
+                    minute: now.minute() as u8,
+                    second: Some(now.second() as u8),
+                    nanos: 0,
+                },
+            )
+        })
         .unwrap_or_else(|| "JUST NOW".into())
 }
 
@@ -637,6 +651,11 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
         present: sidescope::PresentOptions {
             clock: config.clock,
         },
+        cores: config.cpu.cores,
+        layout: config
+            .layout
+            .as_deref()
+            .map(|ids| parse_layout(ids).expect("layout validated at startup")),
         charts: chart_runtime
             .borrow()
             .as_ref()
@@ -866,7 +885,7 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
                         data.borrow_mut().error = None;
                         render_dashboard(&wide_stack, &narrow_stack, &data.borrow(), false);
                         check_status.set_text(&report_check_text(ReportCheck::Checked(
-                            &local_check_time(),
+                            &local_check_time(config.clock),
                         )));
                     } else {
                         report_failure(&wide_stack, &narrow_stack, &data, "Invalid usage report");
@@ -1005,6 +1024,9 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
         ) {
             test_report_error_transitions(&window, &wide_stack, &narrow_stack, &data);
         }
+    }
+    if demo && std::env::var_os("SIDESCOPE_VISUAL_GEOMETRY").is_some() {
+        test_section_order(&wide_stack, &data);
     }
     if demo && std::env::var_os("SIDESCOPE_VISUAL_GEOMETRY").is_some() {
         let stack = wide_stack.clone();
@@ -1454,6 +1476,10 @@ fn shortcut_row(key: &str, description: &str) -> gtk::Box {
 #[derive(Default)]
 struct DashboardData {
     present: sidescope::PresentOptions,
+    /// `cpu.cores`, read once at startup like the rest of the configuration.
+    cores: CpuCores,
+    /// Parsed `layout`; `None` keeps the legacy order.
+    layout: Option<Vec<Section>>,
     charts: Vec<ChartEntry>,
     providers: Vec<Card>,
     local: Vec<Card>,
@@ -1515,6 +1541,16 @@ fn visual_scenario(data: &mut DashboardData, scenario: &str) {
                 card.state = CardState::Stale;
                 card.note
                     .push_str("\nREFRESH FAILED · last success retained");
+            }
+        }
+        "compact-cpu-32" | "compact-cpu-9" => {
+            let card = if scenario == "compact-cpu-32" {
+                dashboard::demo_cpu_card(32, &[])
+            } else {
+                dashboard::demo_cpu_card(9, &[4])
+            };
+            if let Some(cpu) = data.local.iter_mut().find(|c| c.id == "cpu") {
+                *cpu = card;
             }
         }
         "unconfigured" => data.remote = weather::unconfigured_cards(),
@@ -1698,6 +1734,69 @@ fn test_chart_details_across_updates(
             same_plot
         );
         glib::ControlFlow::Break
+    });
+}
+
+/// Names of the stack children that are card groups or the chart section.
+fn section_order(stack: &gtk::Box) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut child = stack.first_child();
+    while let Some(widget) = child {
+        let name = widget.widget_name().to_string();
+        if [BODY_BEFORE, BODY_AFTER, "chart-section"].contains(&name.as_str()) {
+            names.push(name);
+        }
+        child = widget.next_sibling();
+    }
+    names
+}
+
+/// The section order the layout asks for: card groups around the chart section.
+fn expected_section_order(data: &DashboardData) -> Vec<String> {
+    let [before, after] = display_groups(data);
+    let mut names = Vec::new();
+    if !before.is_empty() {
+        names.push(BODY_BEFORE.to_string());
+    }
+    if data.charts_shown() && !data.charts.is_empty() {
+        names.push("chart-section".to_string());
+    }
+    if !after.is_empty() {
+        names.push(BODY_AFTER.to_string());
+    }
+    names
+}
+
+/// Visual-harness check: the stack holds the sections in layout order, and a
+/// heatmap, when shown, is as tall as the shared geometry says for its width.
+fn test_section_order(stack: &gtk::Box, data: &Rc<RefCell<DashboardData>>) {
+    let (stack, data) = (stack.clone(), data.clone());
+    glib::timeout_add_local_once(Duration::from_millis(500), move || {
+        let actual = section_order(&stack);
+        eprintln!("STACK_ORDER {}", actual.join(","));
+        assert_eq!(actual, expected_section_order(&data.borrow()));
+        if let Some(area) = find_widget(&stack.clone().upcast(), cpu_heatmap::HEATMAP_NAME)
+            && area.width() > 0
+        {
+            let count = data
+                .borrow()
+                .local
+                .iter()
+                .find(|card| card.id == "cpu")
+                .map_or(0, |card| card.cores.len());
+            let shape = sidescope::cpu_cores::heatmap_shape(count, area.width() as u32);
+            eprintln!(
+                "CORE_HEATMAP_ALLOCATION width={} height={} rows={}",
+                area.width(),
+                area.height(),
+                shape.rows
+            );
+            assert_eq!(
+                area.height(),
+                cpu_heatmap::plot_height(count, area.width() as u32),
+                "heatmap rows must follow the shared shape at the real width"
+            );
+        }
     });
 }
 
@@ -2120,8 +2219,10 @@ fn report_failure(
 
 #[derive(Clone)]
 struct RenderSnapshot {
-    cards: Vec<Card>,
+    groups: [Vec<Card>; 2],
     key: (usize, Density, i32, i32),
+    cores: CpuCores,
+    layout: Option<Vec<Section>>,
 }
 
 fn viewport(stack: &gtk::Box, wide: bool) -> (i32, i32) {
@@ -2329,10 +2430,25 @@ fn install_termination_flag() {
     }
 }
 
+/// Widget names of the card groups around the chart section.
+const BODY_BEFORE: &str = "dashboard-body-before";
+const BODY_AFTER: &str = "dashboard-body-after";
+const HEADING_NAME: &str = "dashboard-heading";
+
 fn sync_chart_section(stack: &gtk::Box, is_wide: bool, data: &DashboardData) {
+    // The section sits after the last widget that precedes it: the before-group
+    // when there is one, else the heading, else the (always present) banner.
+    let root: gtk::Widget = stack.clone().upcast();
+    let previous = [BODY_BEFORE, HEADING_NAME, "report-error-banner"]
+        .into_iter()
+        .find_map(|name| find_widget(&root, name));
     chart_host::sync_charts(
         stack,
-        &data.charts,
+        if data.charts_shown() {
+            &data.charts
+        } else {
+            &[]
+        },
         if is_wide {
             sidescope::chart_view::CardLayout::Wide
         } else {
@@ -2340,11 +2456,48 @@ fn sync_chart_section(stack: &gtk::Box, is_wide: bool, data: &DashboardData) {
         },
         active_theme(),
         data.present,
-        chart_host::SectionAnchor::Last,
+        match &previous {
+            Some(widget) => chart_host::SectionAnchor::After(widget),
+            None => chart_host::SectionAnchor::First,
+        },
     );
 }
 
-fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, demo: bool) {
+/// What shapes a card's contents beyond the card itself.
+#[derive(Clone, Copy)]
+struct CardOptions {
+    clock: ClockStyle,
+    cores: CpuCores,
+    /// Pixel width the CPU body is expected to get; the heatmap re-fits.
+    cpu_width: i32,
+    /// Position of the group's first card among every displayed card.
+    base: usize,
+    /// Number of displayed cards across both groups.
+    total: usize,
+}
+
+fn card_options(data: &DashboardData, cpu_width: i32, base: usize, total: usize) -> CardOptions {
+    CardOptions {
+        clock: data.present.clock,
+        cores: data.cores,
+        cpu_width,
+        base,
+        total,
+    }
+}
+
+impl DashboardData {
+    /// Whether `layout` leaves the chart section visible.
+    fn charts_shown(&self) -> bool {
+        self.layout
+            .as_ref()
+            .is_none_or(|layout| layout.contains(&Section::Charts))
+    }
+}
+
+/// The cards shown before and after the chart section, in display order.
+/// Hidden sections are absent here; their samplers still ran.
+fn display_groups(data: &DashboardData) -> [Vec<Card>; 2] {
     let cards: Vec<_> = data
         .providers
         .iter()
@@ -2352,6 +2505,20 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
         .chain(&data.remote)
         .cloned()
         .collect();
+    let Arrangement { before, after, .. } = arrange(&cards, data.layout.as_deref());
+    let pick = |indices: &[usize]| -> Vec<Card> {
+        indices.iter().map(|&index| cards[index].clone()).collect()
+    };
+    [pick(&before), pick(&after)]
+}
+
+fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, demo: bool) {
+    let groups = display_groups(data);
+    let displayed = groups[0].len() + groups[1].len();
+    let shows_providers = data
+        .layout
+        .as_ref()
+        .is_none_or(|layout| layout.contains(&Section::Providers));
     for (stack, is_wide) in [(wide, true), (narrow, false)] {
         let (width, height) = viewport(stack, is_wide);
         // Hidden responsive stacks do not have useful allocations; use their intended width.
@@ -2363,31 +2530,45 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
         let key = (ACTIVE_THEME.get(), ACTIVE_DENSITY.get(), width, height);
         let id = stack.as_ptr() as usize;
         let previous = RENDER_CACHE.with_borrow(|cache| cache.get(&id).cloned());
+        // Layout and CPU mode are fixed at startup; they join the identity so a
+        // later reload cannot reuse a body built for another arrangement.
         let reusable = previous.as_ref().is_some_and(|p| {
             p.key == key
-                && p.cards
-                    .iter()
-                    .map(|c| &c.id)
-                    .eq(cards.iter().map(|c| &c.id))
+                && p.cores == data.cores
+                && p.layout == data.layout
+                && (0..2).all(|group| {
+                    p.groups[group]
+                        .iter()
+                        .map(|c| &c.id)
+                        .eq(groups[group].iter().map(|c| &c.id))
+                })
         });
+        let mut base = 0;
         if reusable {
             let previous = previous.unwrap();
-            for (index, card) in cards.iter().enumerate() {
-                if previous.cards[index] == *card {
-                    continue;
+            for (group, cards) in groups.iter().enumerate() {
+                for (index, card) in cards.iter().enumerate() {
+                    if previous.groups[group][index] == *card {
+                        continue;
+                    }
+                    let view = find_widget(&stack.clone().upcast(), &format!("card-{}", card.id))
+                        .unwrap()
+                        .downcast::<gtk::Box>()
+                        .unwrap();
+                    FIT_CORE_COLUMNS.set(if view.has_css_class("fit-three") {
+                        3
+                    } else if is_wide {
+                        4
+                    } else {
+                        2
+                    });
+                    let options = card_options(data, width - 24, base, displayed);
+                    replace_contents(
+                        &view,
+                        &card_view(card, base + index, displayed, demo, options),
+                    );
                 }
-                let view = find_widget(&stack.clone().upcast(), &format!("card-{}", card.id))
-                    .unwrap()
-                    .downcast::<gtk::Box>()
-                    .unwrap();
-                FIT_CORE_COLUMNS.set(if view.has_css_class("fit-three") {
-                    3
-                } else if is_wide {
-                    4
-                } else {
-                    2
-                });
-                replace_contents(&view, &card_view(card, index, cards.len(), demo));
+                base += cards.len();
             }
         } else {
             // The chart section survives a rebuild so its focus and open Details do.
@@ -2398,7 +2579,7 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
                     stack.remove(&widget);
                 }
             }
-            if data.providers.is_empty() {
+            if data.providers.is_empty() && shows_providers {
                 stack.append(&text(
                     "No AI providers shown. Configure ai-usagebar / enabled provider IDs.",
                     "footnote",
@@ -2406,18 +2587,28 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
             }
             if !screen_fit() {
                 let section = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                section.set_widget_name(HEADING_NAME);
                 section.add_css_class("section-heading");
                 let heading = text("DASHBOARD", "section-title");
                 heading.set_hexpand(true);
                 section.append(&heading);
-                section.append(&text(&format!("{:02} CARDS", cards.len()), "section-count"));
+                section.append(&text(&format!("{displayed:02} CARDS"), "section-count"));
                 stack.append(&section);
             }
-            stack.append(&if screen_fit() {
-                fit_cards_layout(&cards, demo, is_wide, width - 24, height - 24)
-            } else {
-                cards_layout(&cards, demo, is_wide)
-            });
+            for (cards, name) in groups.iter().zip([BODY_BEFORE, BODY_AFTER]) {
+                if cards.is_empty() {
+                    continue;
+                }
+                let options = card_options(data, width - 24, base, displayed);
+                let body = if screen_fit() {
+                    fit_cards_layout(cards, demo, is_wide, width - 24, height - 24, options)
+                } else {
+                    cards_layout(cards, demo, is_wide, options)
+                };
+                body.set_widget_name(name);
+                stack.append(&body);
+                base += cards.len();
+            }
         }
         reconcile_report_banner(stack, data.error.as_deref());
         sync_chart_section(stack, is_wide, data);
@@ -2425,8 +2616,10 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
             cache.insert(
                 id,
                 RenderSnapshot {
-                    cards: cards.clone(),
+                    groups: groups.clone(),
                     key,
+                    cores: data.cores,
+                    layout: data.layout.clone(),
                 },
             );
         });
@@ -2452,6 +2645,7 @@ fn fit_cards_layout(
     wide_stack: bool,
     width: i32,
     available: i32,
+    options: CardOptions,
 ) -> gtk::Widget {
     FIT_CORE_COLUMNS.set(if wide_stack { 4 } else { 2 });
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
@@ -2459,7 +2653,7 @@ fn fit_cards_layout(
     let mut views: Vec<_> = cards
         .iter()
         .enumerate()
-        .map(|(index, card)| card_view(card, index, cards.len(), demo))
+        .map(|(index, card)| card_view(card, options.base + index, options.total, demo, options))
         .collect();
     // The responsive breakpoint picks this stack, but a two-column pack also
     // needs each column to hold its widest card. Below that, one column in
@@ -2478,7 +2672,13 @@ fn fit_cards_layout(
     if wide_stack && !wide {
         FIT_CORE_COLUMNS.set(2);
         if let Some(index) = cpu_index {
-            views[index] = card_view(&cards[index], index, cards.len(), demo);
+            views[index] = card_view(
+                &cards[index],
+                options.base + index,
+                options.total,
+                demo,
+                options,
+            );
         }
     }
     let cpu = if wide { cpu_index } else { None };
@@ -2508,9 +2708,13 @@ fn fit_cards_layout(
     );
     // Exactly two candidates: prefer broader three-cell traces when they fit the
     // actual viewport; otherwise use four. Never repeatedly compress or hide data.
-    if let Some(i) = cpu {
+    // The three-versus-four column trial is about the grid; the heatmap and the
+    // total-only view have one measured height.
+    if let Some(i) =
+        cpu.filter(|&i| core_view(options.cores, cards[i].cores.len()) == CoreView::Grid)
+    {
         FIT_CORE_COLUMNS.set(3);
-        let roomy = card_view(&cards[i], i, cards.len(), demo);
+        let roomy = card_view(&cards[i], options.base + i, options.total, demo, options);
         let candidate = density::plan(
             &heights,
             cpu,
@@ -2609,12 +2813,18 @@ fn start_local_sampling(
     });
 }
 
-fn merge_remote(previous: &mut Vec<Card>, id: &str, title: &str, result: Result<Card, String>) {
+fn merge_remote(
+    previous: &mut Vec<Card>,
+    id: &str,
+    title: &str,
+    result: Result<Card, String>,
+    clock: ClockStyle,
+) {
     let old = previous.iter().position(|c| c.id == id);
     let card = match result {
         Ok(mut card) => {
             card.note
-                .push_str(&format!("\nChecked {}", local_check_time()));
+                .push_str(&format!("\nChecked {}", local_check_time(clock)));
             card
         }
         Err(error) => match old
@@ -2672,8 +2882,9 @@ fn refresh_weather(
         match rx.try_recv() {
             Ok((forecast, air)) => {
                 let mut data = data.borrow_mut();
-                merge_remote(&mut data.remote, "weather", "Weather", forecast);
-                merge_remote(&mut data.remote, "air", "Air quality", air);
+                let clock = data.present.clock;
+                merge_remote(&mut data.remote, "weather", "Weather", forecast, clock);
+                merge_remote(&mut data.remote, "air", "Air quality", air, clock);
                 render_dashboard(&wide, &narrow, &data, false);
                 busy.set(false);
                 glib::ControlFlow::Break
@@ -2687,7 +2898,7 @@ fn refresh_weather(
     });
 }
 
-fn cards_layout(cards: &[Card], demo: bool, wide_mode: bool) -> gtk::Widget {
+fn cards_layout(cards: &[Card], demo: bool, wide_mode: bool, options: CardOptions) -> gtk::Widget {
     // Screen-fit packs the same readings into the window the density budgets are
     // measured at; a tighter gap between cards buys that back without narrowing
     // the space inside a card.
@@ -2695,7 +2906,13 @@ fn cards_layout(cards: &[Card], demo: bool, wide_mode: bool) -> gtk::Widget {
     if !wide_mode || cards.len() <= 1 {
         let narrow = gtk::Box::new(gtk::Orientation::Vertical, gap);
         for (index, card) in cards.iter().enumerate() {
-            narrow.append(&card_view(card, index, cards.len(), demo));
+            narrow.append(&card_view(
+                card,
+                options.base + index,
+                options.total,
+                demo,
+                options,
+            ));
         }
         return narrow.upcast();
     }
@@ -2715,7 +2932,7 @@ fn cards_layout(cards: &[Card], demo: bool, wide_mode: bool) -> gtk::Widget {
         .iter()
         .enumerate()
         .map(|(index, card)| {
-            let view = card_view(card, index, cards.len(), demo);
+            let view = card_view(card, options.base + index, options.total, demo, options);
             view.set_size_request(220, -1);
             view
         })
@@ -2822,7 +3039,13 @@ fn shows_generic_graphs(card: &Card) -> bool {
         && (screen_fit() || active_theme().layout.telemetry == theme::TelemetryLayout::Inline))
 }
 
-fn card_view(card: &Card, index: usize, total: usize, demo: bool) -> gtk::Box {
+fn card_view(
+    card: &Card,
+    index: usize,
+    total: usize,
+    demo: bool,
+    options: CardOptions,
+) -> gtk::Box {
     let box_ = gtk::Box::new(
         gtk::Orientation::Vertical,
         if screen_fit() {
@@ -2935,7 +3158,9 @@ fn card_view(card: &Card, index: usize, total: usize, demo: bool) -> gtk::Box {
     match &card.state {
         _ if card.id == "sensors" && !card.metrics.is_empty() => box_.append(&sensor_view(card)),
         CardState::Unavailable(reason) => box_.append(&text(reason, "unavailable")),
-        _ if card.weather.is_some() => box_.append(&weather_view(card.weather.as_ref().unwrap())),
+        _ if card.weather.is_some() => {
+            box_.append(&weather_view(card.weather.as_ref().unwrap(), options.clock))
+        }
         _ if matches!(card.id.as_str(), "ram" | "network")
             && (screen_fit()
                 || active_theme().layout.telemetry == theme::TelemetryLayout::Inline) =>
@@ -3057,7 +3282,7 @@ fn card_view(card: &Card, index: usize, total: usize, demo: bool) -> gtk::Box {
         }
     }
     if card.id == "cpu" {
-        box_.append(&cpu_view(&card.graphs));
+        box_.append(&cpu_view(card, options));
     } else if shows_generic_graphs(card) {
         for graph in &card.graphs {
             box_.append(&graph_view(graph));
@@ -3404,7 +3629,9 @@ fn stroke_points(
     }
 }
 
-fn cpu_view(graphs: &[Graph]) -> gtk::Box {
+fn cpu_view(card: &Card, options: CardOptions) -> gtk::Box {
+    let graphs = &card.graphs;
+    let view = core_view(options.cores, card.cores.len());
     let body = gtk::Box::new(gtk::Orientation::Vertical, 4);
     let cores = gtk::Grid::new();
     cores.set_column_homogeneous(true);
@@ -3434,7 +3661,7 @@ fn cpu_view(graphs: &[Graph]) -> gtk::Box {
             };
             total.append(&history_plot(graph, height, true));
             body.append(&total);
-        } else {
+        } else if view == CoreView::Grid {
             let compact = layout == theme::CpuLayout::Compact;
             let row = gtk::Box::new(
                 if compact {
@@ -3498,9 +3725,35 @@ fn cpu_view(graphs: &[Graph]) -> gtk::Box {
             index += 1;
         }
     }
-    if index > 0 {
-        body.append(&text("Logical cores · Y 0–100%", "metric-detail"));
-        body.append(&cores);
+    match view {
+        CoreView::Grid if index > 0 => {
+            body.append(&text("Logical cores · Y 0–100%", "metric-detail"));
+            body.append(&cores);
+        }
+        CoreView::Heatmap if !card.cores.is_empty() => {
+            let heatmap = cpu_heatmap::heatmap_widget(
+                &card.cores,
+                options.cpu_width.max(1) as u32,
+                active_theme(),
+            );
+            if std::env::var_os("SIDESCOPE_VISUAL_GEOMETRY").is_some() {
+                let shape = sidescope::cpu_cores::heatmap_shape(
+                    card.cores.len(),
+                    options.cpu_width.max(1) as u32,
+                );
+                eprintln!(
+                    "CORE_HEATMAP_GEOMETRY cores={} width={} rows={} per_row={} cell={} height={}",
+                    card.cores.len(),
+                    options.cpu_width,
+                    shape.rows,
+                    shape.per_row,
+                    shape.cell,
+                    cpu_heatmap::plot_height(card.cores.len(), options.cpu_width.max(1) as u32)
+                );
+            }
+            body.append(&heatmap);
+        }
+        _ => {}
     }
     body
 }
@@ -3586,7 +3839,7 @@ fn weather_icon(code: Option<u16>, size: i32) -> gtk::DrawingArea {
     icon
 }
 
-fn weather_view(forecast: &weather::WeatherDisplay) -> gtk::Box {
+fn weather_view(forecast: &weather::WeatherDisplay, clock: ClockStyle) -> gtk::Box {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 3);
     let strip =
         !screen_fit() && active_theme().layout.weather == theme::WeatherLayout::ConditionStrip;
@@ -3643,7 +3896,7 @@ fn weather_view(forecast: &weather::WeatherDisplay) -> gtk::Box {
     let area = gtk::DrawingArea::new();
     area.set_content_height(40);
     area.set_hexpand(true);
-    let description = forecast.hourly_description();
+    let description = forecast.hourly_description_with(clock);
     // Keyboard-reachable text alternative preserves all twelve temperatures/conditions.
     popover.set_child(Some(&text(
         &format!(
@@ -3679,7 +3932,8 @@ fn weather_view(forecast: &weather::WeatherDisplay) -> gtk::Box {
             icon.set_focusable(true);
             icon.set_tooltip_text(Some(&format!(
                 "{} · {} · {}",
-                hour.time,
+                sidescope::clock::iso_local_clock_text(clock, &hour.time)
+                    .unwrap_or_else(|| hour.time.clone()),
                 weather::temperature_text(hour.temperature, forecast.units),
                 hour.code
                     .map(weather::conditions)
@@ -3694,7 +3948,12 @@ fn weather_view(forecast: &weather::WeatherDisplay) -> gtk::Box {
     // Endpoint labels keep their natural width; no wrap/reflow or flex shrink on resize.
     let times = gtk::CenterBox::new();
     for (position, hour) in [0, 5, 11].into_iter().enumerate() {
-        let label = text(&forecast.hours[hour].time[11..16], "axis-label");
+        let iso = &forecast.hours[hour].time;
+        let label = text(
+            &sidescope::clock::iso_local_clock_text(clock, iso)
+                .unwrap_or_else(|| iso[11..16].to_string()),
+            "axis-label",
+        );
         label.set_widget_name(&format!("weather-axis-{position}"));
         label.set_wrap(false);
         match position {
@@ -4100,6 +4359,7 @@ mod interaction_tests {
                 "weather",
                 "Weather",
                 Err("network unavailable".into()),
+                ClockStyle::default(),
             );
         }
         assert_eq!(previous[0].state, CardState::Stale);
@@ -4112,11 +4372,18 @@ mod interaction_tests {
             "weather",
             "Weather",
             Ok(weather::demo_cards().remove(0)),
+            ClockStyle::default(),
         );
         assert_eq!(previous[0].state, CardState::Ready);
         assert!(!previous[0].note.contains("REFRESH FAILED"));
         let mut absent = vec![];
-        merge_remote(&mut absent, "weather", "Weather", Err("offline".into()));
+        merge_remote(
+            &mut absent,
+            "weather",
+            "Weather",
+            Err("offline".into()),
+            ClockStyle::default(),
+        );
         assert!(matches!(absent[0].state, CardState::Unavailable(_)));
     }
 
@@ -4396,5 +4663,120 @@ mod interaction_tests {
         assert!(allow_refresh(false, true));
         assert!(!allow_refresh(true, true));
         assert!(!allow_refresh(false, false));
+    }
+
+    fn dashboard_with(layout: Option<&[&str]>) -> DashboardData {
+        let config = sidescope::parse_config("").unwrap();
+        DashboardData {
+            providers: visible_cards(DEMO, &config).unwrap(),
+            local: dashboard::demo_cards(),
+            remote: weather::demo_cards(),
+            charts: chart_host::demo_entries("charts-full").unwrap(),
+            layout: layout.map(|ids| {
+                let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+                parse_layout(&ids).unwrap()
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn group_ids(data: &DashboardData) -> [Vec<String>; 2] {
+        display_groups(data).map(|group| group.into_iter().map(|card| card.id).collect())
+    }
+
+    #[test]
+    fn legacy_layout_shows_every_card_in_the_old_order_before_the_charts() {
+        let data = dashboard_with(None);
+        let [before, after] = group_ids(&data);
+        let all: Vec<String> = data
+            .providers
+            .iter()
+            .chain(&data.local)
+            .chain(&data.remote)
+            .map(|card| card.id.clone())
+            .collect();
+        assert_eq!(before, all);
+        assert!(after.is_empty());
+        assert_eq!(
+            expected_section_order(&data),
+            [BODY_BEFORE, "chart-section"]
+        );
+    }
+
+    #[test]
+    fn charts_first_mid_and_hidden_place_the_section_around_the_card_groups() {
+        let first = dashboard_with(Some(&["charts", "anthropic", "cpu"]));
+        assert_eq!(
+            expected_section_order(&first),
+            ["chart-section", BODY_AFTER]
+        );
+        assert_eq!(group_ids(&first)[1], ["anthropic", "cpu"]);
+        assert!(group_ids(&first)[0].is_empty());
+
+        let mid = dashboard_with(Some(&["anthropic", "charts", "cpu"]));
+        assert_eq!(
+            expected_section_order(&mid),
+            [BODY_BEFORE, "chart-section", BODY_AFTER]
+        );
+        assert_eq!(group_ids(&mid), [vec!["anthropic"], vec!["cpu"]]);
+
+        let hidden = dashboard_with(Some(&["cpu"]));
+        assert_eq!(expected_section_order(&hidden), [BODY_BEFORE]);
+        assert!(!hidden.charts_shown());
+        assert!(!hidden.charts.is_empty(), "hiding is display only");
+    }
+
+    #[test]
+    fn a_hidden_section_is_absent_from_the_display_but_its_sample_is_kept() {
+        let data = dashboard_with(Some(&["cpu", "ram"]));
+        let shown: Vec<String> = group_ids(&data).concat();
+        assert_eq!(shown, ["cpu", "ram"]);
+        assert!(data.local.iter().any(|card| card.id == "network"));
+        assert!(data.local.iter().any(|card| card.id == "disk"));
+        assert!(!shown.contains(&"network".to_string()));
+    }
+
+    #[test]
+    fn the_footer_clock_is_twelve_hour_by_default_and_24_hour_on_request() {
+        let twelve = local_check_time(ClockStyle::default());
+        assert!(
+            twelve.ends_with(" AM") || twelve.ends_with(" PM"),
+            "{twelve}"
+        );
+        let twenty_four = local_check_time(ClockStyle::TwentyFourHour);
+        assert!(!twenty_four.contains('M'), "{twenty_four}");
+        assert_eq!(twenty_four.len(), 8);
+    }
+
+    #[test]
+    fn a_remote_check_note_uses_the_configured_clock() {
+        let mut previous = vec![];
+        merge_remote(
+            &mut previous,
+            "weather",
+            "Weather",
+            Ok(weather::demo_cards().remove(0)),
+            ClockStyle::TwentyFourHour,
+        );
+        let note = previous[0].note.rsplit("Checked ").next().unwrap();
+        assert!(!note.contains('M'), "{note}");
+        merge_remote(
+            &mut previous,
+            "weather",
+            "Weather",
+            Ok(weather::demo_cards().remove(0)),
+            ClockStyle::TwelveHour,
+        );
+        let note = previous[0].note.rsplit("Checked ").next().unwrap();
+        assert!(note.ends_with("AM") || note.ends_with("PM"), "{note}");
+    }
+
+    #[test]
+    fn auto_cores_choose_grid_for_the_demo_and_heatmap_for_thirty_two() {
+        assert_eq!(core_view(CpuCores::Auto, 8), CoreView::Grid);
+        assert_eq!(core_view(CpuCores::Auto, 32), CoreView::Heatmap);
+        let big = dashboard::demo_cpu_card(32, &[]);
+        assert_eq!(big.cores.len(), 32);
+        assert_eq!(cpu_heatmap::plot_height(32, 616), 17);
     }
 }

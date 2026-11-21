@@ -1,5 +1,5 @@
 //! Linux local telemetry. Histories are session-only, never spend estimates.
-use crate::{Card, CardMetric, CardState, Graph};
+use crate::{Card, CardMetric, CardState, CoreReading, Graph};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
@@ -369,7 +369,17 @@ impl Sampler {
             vec![],
         );
         for (name, ticks) in current {
-            if let Some(percent) = previous.get(&name).and_then(|old| cpu_percent(*old, ticks)) {
+            let reading = previous.get(&name).and_then(|old| cpu_percent(*old, ticks));
+            if let Some(core) = name
+                .strip_prefix("cpu")
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                c.cores.push(CoreReading {
+                    core,
+                    percent: reading.map(|percent| percent as u8),
+                });
+            }
+            if let Some(percent) = reading {
                 let label = if name == "cpu" {
                     format!("Total · {percent}%")
                 } else {
@@ -387,6 +397,7 @@ impl Sampler {
                 c.graphs.push(history.graph(label, 100));
             }
         }
+        c.cores.sort_by_key(|reading| reading.core);
         c.graphs.sort_by_key(|graph| {
             graph
                 .label
@@ -518,32 +529,56 @@ pub fn busy_cpu_demo() -> Card {
     cpu
 }
 
-pub fn demo_cards() -> Vec<Card> {
-    let mut s = Sampler::default();
+/// Invented CPU card: `cores` logical cores with deterministic histories; the
+/// listed cores have never been sampled.
+pub fn demo_cpu_card(cores: usize, unsampled: &[usize]) -> Card {
     let mut cpu = card(
         "cpu",
         "CPU",
-        "8 logical cores · synthetic utilization",
+        &format!("{cores} logical cores · synthetic utilization"),
         vec![],
     );
-    let core_samples: Vec<Vec<u64>> = (0..8)
-        .map(|core| (0..60).map(|i| (i * 7 + core * 13) % 72 + 8).collect())
+    let core_samples: Vec<Vec<Option<u64>>> = (0..cores)
+        .map(|core| {
+            (0..60)
+                .map(|i| {
+                    (!unsampled.contains(&core)).then_some((i * 7 + core as u64 * 13) % 72 + 8)
+                })
+                .collect()
+        })
         .collect();
-    let total: Vec<u64> = (0..60)
-        .map(|i| core_samples.iter().map(|core| core[i]).sum::<u64>() / 8)
+    let total: Vec<Option<u64>> = (0..60)
+        .map(|i| {
+            let known: Vec<u64> = core_samples.iter().filter_map(|core| core[i]).collect();
+            (!known.is_empty()).then(|| known.iter().sum::<u64>() / known.len() as u64)
+        })
         .collect();
+    let percent_text = |samples: &[Option<u64>]| match samples[59] {
+        Some(value) => format!("{value}%"),
+        None => "—".to_string(),
+    };
     cpu.graphs.push(Graph::unsigned(
-        format!("Total · {}%", total[59]),
-        total.into_iter().map(Some).collect(),
+        format!("Total · {}", percent_text(&total)),
+        total,
         100,
     ));
     for (core, samples) in core_samples.into_iter().enumerate() {
+        cpu.cores.push(CoreReading {
+            core,
+            percent: samples[59].map(|value| value as u8),
+        });
         cpu.graphs.push(Graph::unsigned(
-            format!("Core {core} · {}%", samples[59]),
-            samples.into_iter().map(Some).collect(),
+            format!("Core {core} · {}", percent_text(&samples)),
+            samples,
             100,
         ));
     }
+    cpu
+}
+
+pub fn demo_cards() -> Vec<Card> {
+    let mut s = Sampler::default();
+    let cpu = demo_cpu_card(8, &[]);
     let mut memory = s.memory_card(Memory {
         total: 16 << 30,
         used: 7 << 30,
@@ -843,5 +878,36 @@ cpu0 40 0 0 360",
             s.retain("cpu", "CPU", Err("denied".into())).state,
             CardState::Unavailable(_)
         ));
+    }
+
+    #[test]
+    fn cpu_card_carries_typed_core_readings_with_unsampled_cores_as_none() {
+        let mut sampler = Sampler::default();
+        let first = parse_cpu("cpu 10 0 0 90\ncpu0 10 0 0 90\ncpu2 10 0 0 90").unwrap();
+        assert!(sampler.cpu_card(first).is_err());
+        // cpu10 appears only now: it has no earlier tick to measure against.
+        let next = parse_cpu("cpu 20 0 0 180\ncpu0 20 0 0 180\ncpu2 15 0 0 185\ncpu10 20 0 0 180")
+            .unwrap();
+        let card = sampler.cpu_card(next).unwrap();
+        let readings: Vec<_> = card.cores.iter().map(|r| (r.core, r.percent)).collect();
+        assert_eq!(
+            readings,
+            vec![(0, Some(10)), (2, Some(5)), (10, None)],
+            "numeric core order, the new core unsampled and never zero"
+        );
+        assert!(card.graphs[0].label.starts_with("Total"));
+    }
+
+    #[test]
+    fn demo_cpu_cards_fill_typed_cores_and_leave_unsampled_cores_empty() {
+        let demo = demo_cards();
+        assert_eq!(demo[0].cores.len(), 8);
+        assert!(demo[0].cores.iter().all(|r| r.percent.is_some()));
+        let big = demo_cpu_card(32, &[5]);
+        assert_eq!(big.cores.len(), 32);
+        assert_eq!(big.graphs.len(), 33);
+        assert_eq!(big.cores[5].percent, None);
+        assert_eq!(big.graphs[6].label, "Core 5 · —");
+        assert!(big.cores[6].percent.is_some());
     }
 }
