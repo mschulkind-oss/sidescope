@@ -731,17 +731,83 @@ fn metric_label(id: &str, metric: &UsageMetric, agy_group_ordinal: Option<usize>
         Some(18_000) => Some("5-hour"),
         Some(604_800) => Some("Weekly"),
         _ if lower.contains("5h") || lower.contains("5-hour") => Some("5-hour"),
-        _ if lower.contains("weekly") => Some("Weekly"),
+        _ if lower.contains("weekly") || lower.ends_with("(7d)") => Some("Weekly"),
         _ if id == "antigravity" && metric.window_secs.is_none() => {
             agy_group_ordinal.map(|ordinal| if ordinal == 0 { "5-hour" } else { "Weekly" })
         }
         _ => None,
     };
-    match window {
-        Some(window) if id == "antigravity" => format!("{} · {window}", metric.label),
-        Some(window) => window.into(),
-        None => metric.label.clone(),
+    let Some(window) = window else {
+        return metric.label.clone();
+    };
+    let remainder = without_window_suffix(&metric.label);
+    // A provider's own name is redundant in its card (for example, Codex weekly).
+    // A distinct model or pool name is not: Fable and Gemini must survive.
+    let generic = remainder.is_empty()
+        || [
+            "session",
+            "current session",
+            "session limit",
+            "weekly",
+            "weekly limit",
+            "week",
+            "5-hour",
+            "7-day",
+            "5h",
+            "7d",
+        ]
+        .iter()
+        .any(|word| remainder.eq_ignore_ascii_case(word))
+        || remainder.eq_ignore_ascii_case(id)
+        || remainder.eq_ignore_ascii_case(&provider_label(id, id));
+    if generic {
+        window.into()
+    } else {
+        format!("{remainder} · {window}")
     }
+}
+
+fn without_window_suffix(label: &str) -> &str {
+    let mut remainder = label.trim();
+    loop {
+        let lower = remainder.to_ascii_lowercase();
+        let stripped = [
+            "(5h)",
+            "(7d)",
+            "(5-hour)",
+            "(7-day)",
+            "(weekly)",
+            "(session)",
+            "weekly",
+            "5-hour",
+            "7-day",
+        ]
+        .iter()
+        .find_map(|suffix| {
+            lower.strip_suffix(suffix)?;
+            let prefix = &remainder[..remainder.len() - suffix.len()];
+            // Do not remove part of a model name such as Biweekly.
+            (suffix.starts_with('(') || prefix.is_empty() || prefix.ends_with(char::is_whitespace))
+                .then_some(prefix.trim_end())
+        });
+        match stripped {
+            Some(prefix) => remainder = prefix,
+            None => return remainder,
+        }
+    }
+}
+
+fn distinct_metric_labels(mut metrics: Vec<CardMetric>) -> Vec<CardMetric> {
+    let mut seen = HashSet::new();
+    for metric in &mut metrics {
+        let original = metric.label.clone();
+        let mut ordinal = 2;
+        while !seen.insert(metric.label.clone()) {
+            metric.label = format!("{original} ({ordinal})");
+            ordinal += 1;
+        }
+    }
+    metrics
 }
 
 fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<Vec<Card>, String> {
@@ -820,7 +886,7 @@ fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<V
                     }
                     note
                 },
-                metrics: if id == "openrouter" {
+                metrics: distinct_metric_labels(if id == "openrouter" {
                     openrouter_metrics(entry)
                 } else if balance_only {
                     balance_metrics(entry)
@@ -897,7 +963,7 @@ fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<V
                             }
                         })
                         .collect()
-                },
+                }),
             }
         })
         .collect())
@@ -1186,6 +1252,57 @@ mod tests {
         );
         assert_eq!(agy.metrics[1].elapsed_pct, Some(50));
         assert_eq!(agy.metrics[1].pace, Some(Pace { delta: -50 }));
+    }
+
+    #[test]
+    fn provider_specific_weekly_limits_keep_distinct_labels() {
+        // Synthetic usage values; only the label/window shape reproduces the bug.
+        let json = r#"{"schema_version":1,"entries":[{"id":"anthropic","display_name":"Claude","status":"ready","metrics":[{"label":"Session (5h)","percent":11,"value":"11%","window_secs":18000},{"label":"Weekly (7d)","percent":22,"value":"22%","window_secs":604800},{"label":"Fable (7d)","percent":33,"value":"33%","window_secs":604800}]}]}"#;
+        let cards = cards_from_json(json).unwrap();
+        let labels: Vec<_> = card(&cards, "anthropic")
+            .metrics
+            .iter()
+            .map(|metric| metric.label.as_str())
+            .collect();
+        assert_eq!(labels, ["5-hour", "Weekly", "Fable · Weekly"]);
+        assert_eq!(labels.iter().collect::<HashSet<_>>().len(), labels.len());
+    }
+
+    #[test]
+    fn quota_label_suffixes_preserve_distinguishing_text_for_any_provider() {
+        for (label, expected) in [
+            ("Model A weekly", "Model A · Weekly"),
+            ("Model A (7d)", "Model A · Weekly"),
+            ("  Model A WEEKLY (7d)  ", "Model A · Weekly"),
+            ("Modèle A (7d)", "Modèle A · Weekly"),
+            ("Weekly (7d)", "Weekly"),
+            ("Session (5h)", "5-hour"),
+        ] {
+            let window = if label.starts_with("Session") {
+                18_000
+            } else {
+                604_800
+            };
+            let report = serde_json::json!({
+                "schema_version": 1,
+                "entries": [{"id": "example-provider", "display_name": "Example", "status": "ready",
+                    "metrics": [{"label": label, "percent": 11, "value": "11%", "window_secs": window}]}]
+            });
+            let cards = cards_from_json(&report.to_string()).unwrap();
+            assert_eq!(cards[0].metrics[0].label, expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn repeated_card_metric_labels_get_collision_free_suffixes() {
+        let json = r#"{"schema_version":1,"entries":[{"id":"example-provider","display_name":"Example","status":"ready","metrics":[{"label":"Weekly","percent":11,"value":"11%","window_secs":604800},{"label":"Weekly (2)","percent":0,"value":"$4","headline":"value"},{"label":"Weekly (7d)","percent":22,"value":"22%","window_secs":604800}]}]}"#;
+        let cards = cards_from_json(json).unwrap();
+        let labels: Vec<_> = cards[0]
+            .metrics
+            .iter()
+            .map(|metric| metric.label.as_str())
+            .collect();
+        assert_eq!(labels, ["Weekly", "Weekly (2)", "Weekly (3)"]);
     }
 
     #[test]
