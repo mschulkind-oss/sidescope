@@ -15,6 +15,9 @@ show_agy_gpt_oss = false
 # "comfortable" restores each theme's curated CPU/weather/telemetry layout.
 # Genuine overflow still scrolls in either density.
 # density = "screen-fit" # or "comfortable"
+# Top-level keys: keep these above the first [table] in this file.
+# clock = "24h"                  # default "12h" (3:05 PM); data timestamps stay RFC 3339
+# layout = ["charts", "anthropic", "cpu", "ram", "network"]
 
 # Read-only hardware sensors; no setup or privileges needed if hwmon is exposed.
 # Omit this table for labeled CPU package/GPU edge temperatures and labeled fans.
@@ -65,8 +68,6 @@ show_agy_gpt_oss = false
 # # optional: title, summary, top_n = 1-16, stack_by = "dimension", bounded_percent
 
 # Compact dashboard (restart after editing). Defaults keep the old look.
-# clock = "24h"                  # default "12h" (3:05 PM); data timestamps stay RFC 3339
-# layout = ["charts", "anthropic", "cpu", "ram", "network"]
 # [cpu]
 # cores = "auto"                 # or "grid", "heatmap", "hidden"
 # On a [[chart_cards]] entry: style = "compact", plot_height = 120,

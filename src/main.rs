@@ -1026,7 +1026,7 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
         }
     }
     if demo && std::env::var_os("SIDESCOPE_VISUAL_GEOMETRY").is_some() {
-        test_section_order(&wide_stack, &data);
+        test_section_order(&wide_stack, &narrow_stack, &data);
     }
     if demo && std::env::var_os("SIDESCOPE_VISUAL_GEOMETRY").is_some() {
         let stack = wide_stack.clone();
@@ -1769,7 +1769,12 @@ fn expected_section_order(data: &DashboardData) -> Vec<String> {
 
 /// Visual-harness check: the stack holds the sections in layout order, and a
 /// heatmap, when shown, is as tall as the shared geometry says for its width.
-fn test_section_order(stack: &gtk::Box, data: &Rc<RefCell<DashboardData>>) {
+fn test_section_order(
+    stack: &gtk::Box,
+    narrow_stack: &gtk::Box,
+    data: &Rc<RefCell<DashboardData>>,
+) {
+    watch_heatmap_allocation(vec![stack.clone(), narrow_stack.clone()], data.clone());
     let (stack, data) = (stack.clone(), data.clone());
     glib::timeout_add_local_once(Duration::from_millis(500), move || {
         let actual = section_order(&stack);
@@ -1799,6 +1804,39 @@ fn test_section_order(stack: &gtk::Box, data: &Rc<RefCell<DashboardData>>) {
                 "heatmap rows must follow the shared shape at the real width"
             );
         }
+    });
+}
+
+/// Logs each settled mapped heatmap allocation (after window resizes) with the
+/// height the shared shape expects; the visual harness reads the last line.
+fn watch_heatmap_allocation(stacks: Vec<gtk::Box>, data: Rc<RefCell<DashboardData>>) {
+    let last = std::cell::Cell::new((0, 0));
+    glib::timeout_add_local(Duration::from_millis(250), move || {
+        let mapped = stacks
+            .iter()
+            .filter_map(|stack| find_widget(&stack.clone().upcast(), cpu_heatmap::HEATMAP_NAME))
+            .find(|area| area.is_mapped());
+        if let Some(area) = mapped
+            && area.width() > 0
+            && last.get() != (area.width(), area.height())
+        {
+            last.set((area.width(), area.height()));
+            let count = data
+                .borrow()
+                .local
+                .iter()
+                .find(|card| card.id == "cpu")
+                .map_or(0, |card| card.cores.len());
+            let width = area.width() as u32;
+            let expected = cpu_heatmap::plot_height(count, width);
+            eprintln!(
+                "CORE_HEATMAP_ALLOCATION width={width} height={} rows={} expected_height={expected} ok={}",
+                area.height(),
+                sidescope::cpu_cores::heatmap_shape(count, width).rows,
+                area.height() == expected
+            );
+        }
+        glib::ControlFlow::Continue
     });
 }
 
@@ -2734,7 +2772,9 @@ fn fit_cards_layout(
         }
     }
     let cpu = if wide { cpu_index } else { None };
-    let card_width = if wide { two_column_width } else { width };
+    // A lone non-CPU card takes the full width, as in Comfortable.
+    let paired = wide && cards.len() - usize::from(cpu_index.is_some()) > 1;
+    let card_width = if paired { two_column_width } else { width };
     let heights: Vec<_> = views
         .iter()
         .enumerate()
@@ -2800,7 +2840,7 @@ fn fit_cards_layout(
         if Some(i) == cpu {
             continue;
         }
-        if wide {
+        if paired {
             columns[*column].append(&view);
         } else {
             body.append(&view);
@@ -2812,7 +2852,7 @@ fn fit_cards_layout(
             );
         }
     }
-    if wide {
+    if paired {
         body.append(&row);
     }
     if std::env::var_os("SIDESCOPE_VISUAL_GEOMETRY").is_some() {

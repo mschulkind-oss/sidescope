@@ -19,6 +19,10 @@ chart_launch() { # log, then the command line
   sleep 1.5
 }
 
+chart_expect() { # log, grep pattern: print the whole log when it is missing
+  grep -aq -- "$2" "$1" || { echo "missing in $1: $2" >&2; cat "$1" >&2; return 1; }
+}
+
 chart_stop() {
   if [[ -n "${app_pid:-}" ]]; then kill "$app_pid" 2>/dev/null || :; wait "$app_pid" 2>/dev/null || :; app_pid=; fi
 }
@@ -68,16 +72,59 @@ run_chart_suite() {
     printf 'Chart scenario captured: %s-*.png\n' "$prefix"
   done
 
+  # The display-backed compact title/menu/state unit test runs here, inside the
+  # private compositor, because the ordinary gate skips it without a display.
+  unit_log="$RUNTIME/charts-compact-unit.log"
+  cargo test --bin sidescope a_compact_card_has_one_labeled_menu_button_and_keeps_its_selection -- --nocapture > "$unit_log" 2>&1 \
+    || { cat "$unit_log" >&2; return 1; }
+  if grep -q SKIPPED "$unit_log" || ! grep -q '1 passed' "$unit_log"; then
+    echo "compact widget unit test did not run with a display" >&2; cat "$unit_log" >&2; return 1
+  fi
+  printf 'Display-backed compact widget unit test ran and passed\n'
+
   # An explicit layout keeps CPU between the cards listed around it (the app
-  # aborts on a mismatch when geometry checks are on).
-  printf 'enabled = []\nlayout = ["charts", "anthropic", "cpu", "ram", "network"]\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
+  # aborts on a mismatch when geometry checks are on). Providers stay enabled
+  # so the card the layout names is displayed. A lone card beside the split CPU
+  # card spans the full width, as in Comfortable.
+  printf 'layout = ["charts", "anthropic", "cpu", "ram", "network"]\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
   chart_stop
   log="$RUNTIME/charts-layout-order.log"
   SIDESCOPE_VISUAL_GEOMETRY=1 SIDESCOPE_VISUAL_SCENARIO=charts-compact chart_launch "$log" "$BIN" --report "$ROOT/tests/fixtures/usage.json"
   sleep 1
   kill -0 "$app_pid" || { cat "$log" >&2; return 1; }
-  grep -q 'CPU_LAYOUT_POSITION order=anthropic,cpu,ram,network' "$log"
+  chart_expect "$log" 'CPU_LAYOUT_POSITION order=anthropic,cpu,ram,network'
+  chart_expect "$log" 'FIT_CARD anthropic height=[0-9]* width=[0-9]*'
+  fit_width=$(grep -a -o 'FIT_PLAN width=[0-9]*' "$log" | head -1 | cut -d= -f2)
+  lone_width=$(grep -a -o 'FIT_CARD anthropic height=[0-9]* width=[0-9]*' "$log" | head -1 | sed 's/.*width=//')
+  [[ -n "$fit_width" && "$lone_width" == "$fit_width" ]] \
+    || { echo "lone Screen-fit card width $lone_width, expected the full $fit_width" >&2; cat "$log" >&2; return 1; }
   if grep -Ei 'panicked|CRITICAL|Gtk-WARNING' "$log"; then cat "$log" >&2; return 1; fi
+
+  # Many cores: the heatmap is one row at 640 px and two at 378 px by its mapped
+  # allocation; nine cores (the smallest heatmap) are one row, and explicit grid/hidden show no heatmap. The scenario hook offers no count of eight or fewer.
+  chart_cpu_scenario() { # name scenario config-text width
+    printf '%b' "$3" > "$XDG_CONFIG_HOME/sidescope/config.toml"
+    chart_stop
+    log="$RUNTIME/charts-$1.log"
+    SIDESCOPE_VISUAL_GEOMETRY=1 SIDESCOPE_VISUAL_SCENARIO="$2" chart_launch "$log" "$BIN" --report "$ROOT/tests/fixtures/usage.json"
+    swaymsg "resize set width $4 px" >/dev/null
+    sleep 2
+    kill -0 "$app_pid" || { cat "$log" >&2; return 1; }
+    if grep -Ei 'panicked|CRITICAL|Gtk-WARNING|Adwaita-WARNING' "$log"; then cat "$log" >&2; return 1; fi
+  }
+  chart_cpu_scenario cpu32-640 compact-cpu-32 '' 640
+  [[ "$(grep -a 'CORE_HEATMAP_ALLOCATION.*expected_height' "$log" | tail -1)" == *" rows=1 expected_height="*"ok=true" ]] \
+    || { echo "32 cores at 640 px did not settle on one heatmap row" >&2; cat "$log" >&2; return 1; }
+  chart_cpu_scenario cpu32-378 compact-cpu-32 '' 378
+  [[ "$(grep -a 'CORE_HEATMAP_ALLOCATION.*expected_height' "$log" | tail -1)" == *" rows=2 expected_height="*"ok=true" ]] \
+    || { echo "32 cores at 378 px did not settle on two heatmap rows" >&2; cat "$log" >&2; return 1; }
+  chart_cpu_scenario cpu9 compact-cpu-9 '' 640
+  [[ "$(grep -a 'CORE_HEATMAP_ALLOCATION.*expected_height' "$log" | tail -1)" == *" rows=1 expected_height="*"ok=true" ]] \
+    || { echo "9 cores (above the eight-core grid limit) must be one heatmap row" >&2; cat "$log" >&2; return 1; }
+  chart_cpu_scenario cpu32-grid compact-cpu-32 '[cpu]\ncores = "grid"\n' 640
+  ! grep -aq 'CORE_HEATMAP_ALLOCATION' "$log" || { echo "explicit grid must not draw a heatmap" >&2; cat "$log" >&2; return 1; }
+  chart_cpu_scenario cpu32-hidden compact-cpu-32 '[cpu]\ncores = "hidden"\n' 640
+  ! grep -aq 'CORE_HEATMAP_ALLOCATION' "$log" || { echo "hidden cores must not draw a heatmap" >&2; cat "$log" >&2; return 1; }
   printf 'enabled = []\ndensity = "comfortable"\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
 
   # A real Enter key opens Details; a snapshot replaced underneath keeps it open.

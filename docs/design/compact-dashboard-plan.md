@@ -3,7 +3,7 @@ title: "Compact dashboard plan"
 date: 2026-11-21
 status: accepted
 stage: DECIDED
-next: "Run Shared foundation tasks F1 to F3 serially; then the Dashboard and CPU lane and the Chart presentation lane in parallel; then Integration and verification"
+next: "Foundation, both lanes and integration are built; the final verification stage remains (see the tasks checklist)"
 depends-on:
   - compact-dashboard.md
 tags: [plan, dashboard, charts, cpu, clock]

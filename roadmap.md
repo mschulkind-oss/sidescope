@@ -25,7 +25,7 @@ This is a routing table, not a feature catalog or a progress log. Details live i
 
 ## Compact dashboard
 
-1. [Build the compact dashboard](docs/tasks/compact-dashboard.md) — the accepted [design](docs/design/compact-dashboard.md) and [plan](docs/design/compact-dashboard-plan.md) split into a serial foundation, two parallel lanes and a serial integration.
+1. [Verify the compact dashboard](docs/tasks/compact-dashboard.md) — built from the accepted [design](docs/design/compact-dashboard.md) and [plan](docs/design/compact-dashboard-plan.md); the final full gate and visual suite remain.
 
 ## ▶️ Actionable
 
