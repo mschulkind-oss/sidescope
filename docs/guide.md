@@ -168,6 +168,15 @@ Ready-made, synthetic examples live in [`examples/charts/`](../examples/charts/R
 
 ---
 
+### Compact dashboard options
+
+All of these are optional; the defaults keep the previous look. Edit the file and restart Sidescope: they are read at startup. Hiding a section or the core view never stops collection.
+
+- `clock = "12h"` (default, `3:05 PM`) or `"24h"` for every displayed time: the footer, weather and chart axes and Details. Timestamps a command receives or prints as data stay RFC 3339.
+- `[cpu] cores = "auto"` (default), `"grid"`, `"heatmap"` or `"hidden"`. `auto` shows a one-or-two-row heatmap for many cores; `grid` keeps the numbered grid.
+- `layout = ["charts", "anthropic", "cpu"]` orders sections; absent keeps the old order, and a section left out is hidden. Reserved ids are `providers`, `cpu`, `ram`, `network`, `disk`, `sensors`, `weather`, `air`, `charts` and provider ids such as `anthropic`. The CPU card spans the full width and keeps its listed place; cards around it pack in two columns on each side. Each group is fitted to the window height separately, so a charts-in-the-middle layout can scroll.
+- On a `[[chart_cards]]` entry: `style = "compact"` shows title, one value and a small plot with a single `⋯` button (Details and Info in its popover; the full period, quality and bounds are there and in the accessible label); `plot_height = 48..400`; `accumulate = true` on a `time-series` draws the running sum of interval totals, ending exactly at the headline total, with gaps and partial intervals marked.
+
 ## 8. Themes, Density, and Keyboard Shortcuts
 
 ### Runtime shortcuts

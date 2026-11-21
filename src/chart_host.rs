@@ -858,6 +858,21 @@ mod tests {
             }
         }
         assert_eq!(buttons.len(), 1, "exactly one MenuButton");
+        let mut titled = false;
+        let mut stack = vec![widget.clone()];
+        while let Some(current) = stack.pop() {
+            if let Some(text) = current.downcast_ref::<gtk::Label>()
+                && text.has_css_class("chart-title")
+            {
+                titled = !text.text().is_empty();
+            }
+            let mut child = current.first_child();
+            while let Some(next) = child {
+                stack.push(next.clone());
+                child = next.next_sibling();
+            }
+        }
+        assert!(titled, "the compact card shows its title");
         assert!(buttons[0].is_focusable());
         assert!(
             buttons[0]

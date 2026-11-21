@@ -55,7 +55,7 @@ run_chart_suite() {
   local base="${CAPTURE%.png}-charts"
   mkdir -p "$XDG_CONFIG_HOME/sidescope"
   printf 'enabled = []\ndensity = "comfortable"\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
-  for scenario in charts-full charts-partial charts-stale charts-failed charts-unavailable charts-dst charts-many-series; do
+  for scenario in charts-full charts-partial charts-stale charts-failed charts-unavailable charts-dst charts-many-series charts-compact charts-compact-states charts-cumulative; do
     chart_stop
     swaymsg 'output HEADLESS-1 mode 2560x1440' >/dev/null
     log="$RUNTIME/charts-$scenario.log"
@@ -67,6 +67,18 @@ run_chart_suite() {
     if grep -Ei 'panicked|CRITICAL|Gtk-WARNING|Adwaita-WARNING' "$log"; then cat "$log" >&2; return 1; fi
     printf 'Chart scenario captured: %s-*.png\n' "$prefix"
   done
+
+  # An explicit layout keeps CPU between the cards listed around it (the app
+  # aborts on a mismatch when geometry checks are on).
+  printf 'enabled = []\nlayout = ["charts", "anthropic", "cpu", "ram", "network"]\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
+  chart_stop
+  log="$RUNTIME/charts-layout-order.log"
+  SIDESCOPE_VISUAL_GEOMETRY=1 SIDESCOPE_VISUAL_SCENARIO=charts-compact chart_launch "$log" "$BIN" --report "$ROOT/tests/fixtures/usage.json"
+  sleep 1
+  kill -0 "$app_pid" || { cat "$log" >&2; return 1; }
+  grep -q 'CPU_LAYOUT_POSITION order=anthropic,cpu,ram,network' "$log"
+  if grep -Ei 'panicked|CRITICAL|Gtk-WARNING' "$log"; then cat "$log" >&2; return 1; fi
+  printf 'enabled = []\ndensity = "comfortable"\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
 
   # A real Enter key opens Details; a snapshot replaced underneath keeps it open.
   chart_stop

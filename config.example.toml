@@ -63,3 +63,11 @@ show_agy_gpt_oss = false
 # metric = "amount"
 # group_by = ["project"]
 # # optional: title, summary, top_n = 1-16, stack_by = "dimension", bounded_percent
+
+# Compact dashboard (restart after editing). Defaults keep the old look.
+# clock = "24h"                  # default "12h" (3:05 PM); data timestamps stay RFC 3339
+# layout = ["charts", "anthropic", "cpu", "ram", "network"]
+# [cpu]
+# cores = "auto"                 # or "grid", "heatmap", "hidden"
+# On a [[chart_cards]] entry: style = "compact", plot_height = 120,
+# accumulate = true (time-series only: running sum of interval totals).

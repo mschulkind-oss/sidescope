@@ -1775,7 +1775,9 @@ fn test_section_order(stack: &gtk::Box, data: &Rc<RefCell<DashboardData>>) {
         let actual = section_order(&stack);
         eprintln!("STACK_ORDER {}", actual.join(","));
         assert_eq!(actual, expected_section_order(&data.borrow()));
+        assert_cpu_keeps_layout_position(&stack, &data.borrow());
         if let Some(area) = find_widget(&stack.clone().upcast(), cpu_heatmap::HEATMAP_NAME)
+            && area.is_mapped()
             && area.width() > 0
         {
             let count = data
@@ -1798,6 +1800,38 @@ fn test_section_order(stack: &gtk::Box, data: &Rc<RefCell<DashboardData>>) {
             );
         }
     });
+}
+
+/// With an explicit layout the full-width CPU card sits between the cards
+/// listed before and after it, on screen and not only in the id list.
+fn assert_cpu_keeps_layout_position(stack: &gtk::Box, data: &DashboardData) {
+    if data.layout.is_none() || !stack.is_mapped() {
+        return;
+    }
+    let ids: Vec<String> = display_groups(data)
+        .into_iter()
+        .flatten()
+        .map(|card| card.id)
+        .collect();
+    let Some(cpu_at) = ids.iter().position(|id| id == "cpu") else {
+        return;
+    };
+    let y_of = |id: &str| -> f64 {
+        let widget = find_widget(&stack.clone().upcast(), &format!("card-{id}"))
+            .unwrap_or_else(|| panic!("card-{id} is not displayed"));
+        widget
+            .compute_point(stack, &gtk::graphene::Point::new(0.0, 0.0))
+            .map_or(0.0, |point| f64::from(point.y()))
+    };
+    let cpu_y = y_of("cpu");
+    eprintln!("CPU_LAYOUT_POSITION order={}", ids.join(","));
+    for (index, id) in ids.iter().enumerate() {
+        match index.cmp(&cpu_at) {
+            std::cmp::Ordering::Less => assert!(y_of(id) < cpu_y, "{id} is listed before cpu"),
+            std::cmp::Ordering::Greater => assert!(y_of(id) > cpu_y, "{id} is listed after cpu"),
+            std::cmp::Ordering::Equal => {}
+        }
+    }
 }
 
 fn find_widget(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
@@ -2599,12 +2633,30 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
                 if cards.is_empty() {
                     continue;
                 }
-                let options = card_options(data, width - 24, base, displayed);
-                let body = if screen_fit() {
-                    fit_cards_layout(cards, demo, is_wide, width - 24, height - 24, options)
+                // An explicit layout keeps its order: the full-width CPU card
+                // ends one pack and starts the next instead of floating first.
+                let split = if data.layout.is_some() {
+                    cards.iter().position(|c| c.id == "cpu")
                 } else {
-                    cards_layout(cards, demo, is_wide, options)
+                    None
                 };
+                let ranges: Vec<(usize, usize)> = match split {
+                    Some(i) => [(0, i), (i, i + 1), (i + 1, cards.len())]
+                        .into_iter()
+                        .filter(|(a, b)| a < b)
+                        .collect(),
+                    None => vec![(0, cards.len())],
+                };
+                let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+                for (start, end) in ranges {
+                    let options = card_options(data, width - 24, base + start, displayed);
+                    let part = &cards[start..end];
+                    body.append(&if screen_fit() {
+                        fit_cards_layout(part, demo, is_wide, width - 24, height - 24, options)
+                    } else {
+                        cards_layout(part, demo, is_wide, options)
+                    });
+                }
                 body.set_widget_name(name);
                 stack.append(&body);
                 base += cards.len();

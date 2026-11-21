@@ -317,12 +317,14 @@ pub fn card_widget(
     let compact = model.style() == CardStyle::Compact;
     let word = label("chart-compact-word");
     word.set_valign(gtk::Align::End);
+    word.set_wrap(false);
     let mut pages = None;
     let details = if compact {
         card.add_css_class("chart-compact");
         title.set_wrap(false);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.set_valign(gtk::Align::Center);
+        header.remove(&title);
         headline.remove(&headline_value);
         headline_value.set_wrap(false);
         headline_value.add_css_class("chart-compact-value");
