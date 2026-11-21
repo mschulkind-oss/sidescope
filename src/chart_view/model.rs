@@ -16,16 +16,22 @@ use crate::chart::dataset::{
 };
 use crate::chart::decimal::ChartDecimal;
 use crate::chart::facts::{
-    CapacityLimit, CapacityRefusal, CardFacts, DataOrigin, DetailGrain, MAX_LEGEND_ENTRIES,
-    Mismatch, MismatchSubject, Outcome, Refusal, Standing, SummaryFacts, reduce_card,
+    CapacityLimit, CapacityRefusal, CardFacts, CumulativeCell, DataOrigin, DetailGrain,
+    MAX_LEGEND_ENTRIES, Mismatch, MismatchSubject, Outcome, Refusal, Standing, SummaryFacts,
+    reduce_card,
 };
 use crate::chart::geometry::{ScaleKind, TimeAxis, ValueScale, value_scale};
 use crate::chart::reduce::Reduction;
 use crate::chart::state::{SourceSnapshot, SourceStatus};
 use crate::chart::time::{ChartZone, Interval, Timestamp};
-use crate::{ClockStyle, PresentOptions};
+use crate::{CardStyle, ClockStyle, PresentOptions};
 
 pub const TABLE_HEADER: [&str; 5] = ["Interval", "Group", "Value", "Quality", "Unit"];
+const RUNNING_TOTAL_HEADER: &str = "Running total";
+const COMPACT_PLOT_HEIGHT: f64 = 96.0;
+const COMPACT_RANKED_ROW_HEIGHT: f64 = 26.0;
+/// The visible message when a running total leaves the supported range.
+pub const CUMULATIVE_OVERFLOW_MESSAGE: &str = "The running total exceeds the supported range";
 const MAX_READOUT_GROUPS: usize = 5;
 const PLOT_HEIGHT: f64 = 120.0;
 const RANKED_ROW_HEIGHT: f64 = 22.0;
@@ -35,6 +41,8 @@ pub struct Headline {
     pub label: String,
     pub value: String,
     pub note: Option<String>,
+    /// The bare amount without wording, for the compact face; `None` is no value.
+    pub amount: Option<String>,
     /// Typed marks for the compact face; derived from facts, not from text.
     pub mark: HeadlineMark,
 }
@@ -73,6 +81,9 @@ pub struct PlotPoint {
     pub x: f64,
     pub value: f64,
     pub quality: Quality,
+    /// The line arriving at this point is dashed: the running total before it
+    /// was already incomplete. Only cumulative lines set it.
+    pub dashed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +92,8 @@ pub struct LineSeries {
     pub swatch: Swatch,
     /// A gap in the data or between intervals starts a new segment.
     pub segments: Vec<Vec<PlotPoint>>,
+    /// Range fractions of intervals a cumulative line has no value for.
+    pub gaps: Vec<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,6 +170,9 @@ pub struct ChartCardModel {
     kind: ChartKind,
     title: String,
     subtitle: String,
+    style: CardStyle,
+    plot_height: Option<u16>,
+    running_total: bool,
     headline: Option<Headline>,
     badges: Vec<String>,
     banner: Option<String>,
@@ -239,13 +255,67 @@ impl ChartCardModel {
         self.readouts.get(index).map(String::as_str)
     }
     pub fn preferred_plot_height(&self) -> f64 {
+        let compact = self.style == CardStyle::Compact;
         match &self.plot {
             PlotModel::Ranked { rows, .. } => {
-                (rows.len() as f64 * RANKED_ROW_HEIGHT).max(RANKED_ROW_HEIGHT)
+                let row = if compact {
+                    COMPACT_RANKED_ROW_HEIGHT
+                } else {
+                    RANKED_ROW_HEIGHT
+                };
+                (rows.len() as f64 * row).max(row)
             }
             PlotModel::Empty => 0.0,
-            _ => PLOT_HEIGHT,
+            _ if compact => self
+                .plot_height
+                .map_or(COMPACT_PLOT_HEIGHT, |height| f64::from(height)),
+            _ => self
+                .plot_height
+                .map_or(PLOT_HEIGHT, |height| f64::from(height)),
         }
+    }
+    pub fn style(&self) -> CardStyle {
+        self.style
+    }
+    /// Details column names; a running-total column is last when shown.
+    pub fn details_header(&self) -> Vec<&'static str> {
+        let mut header = TABLE_HEADER.to_vec();
+        if self.running_total {
+            header.push(RUNNING_TOTAL_HEADER);
+        }
+        header
+    }
+    /// The compact face value: the bare amount with at most one quality
+    /// glyph, or `—` when the card has no value to show.
+    pub fn face_value(&self) -> String {
+        let Some(headline) = &self.headline else {
+            return "—".to_string();
+        };
+        match (&headline.amount, headline.mark.glyph) {
+            (None, _) => "—".to_string(),
+            (Some(amount), Some(QualityGlyph::AtLeast)) => format!("≥ {amount}"),
+            (Some(amount), Some(QualityGlyph::Incomplete)) => format!("{amount} *"),
+            (Some(amount), None) => amount.clone(),
+        }
+    }
+    /// The small muted word beside the face value.
+    pub fn face_word(&self) -> Option<&'static str> {
+        match self.headline.as_ref()?.mark.word? {
+            TemporalWord::SoFar => Some("so far"),
+            TemporalWord::LastKnown => Some("last known"),
+        }
+    }
+    /// The complete headline in words, for the value label's accessible text.
+    pub fn headline_text(&self) -> String {
+        let Some(headline) = &self.headline else {
+            return format!("{}: no value", self.title);
+        };
+        let mut text = format!("{}: {}", headline.label, headline.value);
+        if let Some(note) = &headline.note {
+            text.push_str(" · ");
+            text.push_str(note);
+        }
+        text
     }
 }
 
@@ -259,6 +329,7 @@ struct Built {
     badges: Vec<String>,
     footnote: Option<String>,
     message: Option<String>,
+    running_total: bool,
 }
 
 fn refusal(message: impl Into<String>) -> Built {
@@ -363,11 +434,19 @@ pub fn present_card_with(facts: &CardFacts, options: PresentOptions) -> ChartCar
     if dataset.is_some() && metric.is_some_and(|metric| metric.estimate) {
         access.push_str(", estimated metric");
     }
+    let mut info = Vec::new();
+    if facts.intent.style == CardStyle::Compact {
+        info.extend(compact_info(&subtitle, &built));
+    }
+    info.extend(info_lines(facts, dataset, clock));
     ChartCardModel {
         card_id: facts.intent.id.clone(),
         kind: facts.intent.kind,
         title,
         subtitle,
+        style: facts.intent.style,
+        plot_height: facts.intent.plot_height,
+        running_total: built.running_total,
         headline: built.headline,
         badges: built.badges,
         banner,
@@ -378,9 +457,38 @@ pub fn present_card_with(facts: &CardFacts, options: PresentOptions) -> ChartCar
         legend_overflow,
         table_rows: built.rows,
         readouts: built.readouts,
-        info_lines: info_lines(facts, dataset, clock),
+        info_lines: info,
         accessible_name: access,
     }
+}
+
+/// What the compact face leaves out, stated once at the top of Info: the
+/// caption, the headline in words, data quality, the footnote and a key to
+/// the marks.
+fn compact_info(subtitle: &str, built: &Built) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !subtitle.is_empty() {
+        lines.push(format!("Metric: {subtitle}"));
+    }
+    if let Some(headline) = &built.headline {
+        let note = headline
+            .note
+            .as_ref()
+            .map(|note| format!(" ({note})"))
+            .unwrap_or_default();
+        lines.push(format!("{}: {}{note}", headline.label, headline.value));
+    }
+    if !built.badges.is_empty() {
+        lines.push(format!("Data quality: {}", built.badges.join(", ")));
+    }
+    if let Some(footnote) = &built.footnote {
+        lines.push(format!("Note: {footnote}"));
+    }
+    lines.push(
+        "Marks: ≥ at least, unknown amounts could add more · * known amount, incomplete · so far: includes the current interval · last known: the newest reading was not reported"
+            .to_string(),
+    );
+    lines
 }
 
 fn banner_text(facts: &CardFacts) -> Option<String> {
@@ -590,6 +698,27 @@ fn build_dataset(
     }
 }
 
+/// The running total through one Details row's interval, exact; a row with
+/// no cumulative cell (an overflowed interval) has no value.
+fn running_total_text(
+    facts: &CardFacts,
+    dataset: &ChartDataset,
+    row: &crate::chart::facts::DetailRow,
+) -> String {
+    let index = dataset
+        .intervals()
+        .iter()
+        .position(|interval| *interval == row.interval);
+    facts
+        .rows
+        .iter()
+        .find(|candidate| candidate.group.as_ref() == Some(&row.group))
+        .and_then(|candidate| candidate.cumulative.as_ref())
+        .zip(index)
+        .and_then(|(cumulative, index)| cumulative[index].known_subtotal.as_ref())
+        .map_or_else(|| "no value".to_string(), exact_text)
+}
+
 /// The Details table as the GUI shows it: time cards group-major, ranked
 /// cards in value order.
 fn table_rows(
@@ -611,18 +740,24 @@ fn table_rows(
     match facts.details.grain {
         None => Vec::new(),
         Some(DetailGrain::IntervalGroup) => {
+            let accumulate =
+                facts.intent.accumulate && facts.rows.iter().all(|row| row.cumulative.is_some());
             let mut ordered: Vec<_> = facts.details.rows.iter().collect();
             ordered.sort_by(|a, b| a.group.cmp(&b.group));
             ordered
                 .into_iter()
                 .map(|row| {
-                    vec![
+                    let mut cells = vec![
                         when(&row.interval, row.sampled),
                         full_label(&row.group),
                         value_text(row.known_subtotal.as_ref()),
                         quality_text(row.quality, so_far(dataset, metric, &row.interval)),
                         unit_text(&row.unit).to_string(),
-                    ]
+                    ];
+                    if accumulate {
+                        cells.push(running_total_text(facts, dataset, row));
+                    }
+                    cells
                 })
                 .collect()
         }
@@ -670,6 +805,7 @@ fn sum_headline(
             label: "Total".to_string(),
             value: known.map_or_else(String::new, |known| amount_text(known, &metric.unit)),
             note,
+            amount: known.map(|known| amount_text(known, &metric.unit)),
             mark: HeadlineMark { glyph: None, word },
         };
     }
@@ -691,6 +827,7 @@ fn sum_headline(
         label: "Known amount · incomplete".to_string(),
         value,
         note,
+        amount: known.map(|known| amount_text(known, &metric.unit)),
         mark: HeadlineMark { glyph, word },
     }
 }
@@ -711,6 +848,7 @@ fn gauge_headline(
             .to_string(),
             value: "No known value".to_string(),
             note: None,
+            amount: None,
             mark: HeadlineMark::default(),
         };
     };
@@ -731,6 +869,7 @@ fn gauge_headline(
             label,
             value: amount_text(value, &metric.unit),
             note: Some(note),
+            amount: Some(amount_text(value, &metric.unit)),
             mark: HeadlineMark {
                 glyph: incomplete.then_some(QualityGlyph::Incomplete),
                 word: summary.newest_is_null.then_some(TemporalWord::LastKnown),
@@ -755,6 +894,7 @@ fn gauge_headline(
                 interval_text_with(&observed.interval, zone, clock)
             )
         }),
+        amount: Some(amount_text(value, &metric.unit)),
         mark: HeadlineMark {
             glyph: incomplete.then_some(QualityGlyph::Incomplete),
             word: (!observed.is_latest).then_some(TemporalWord::LastKnown),
@@ -777,6 +917,7 @@ fn time_headline(
                 label: "Series".to_string(),
                 value: format!("{} series", groups.total),
                 note: None,
+                amount: Some(format!("{} series", groups.total)),
                 mark: HeadlineMark::default(),
             });
         }
@@ -909,6 +1050,109 @@ fn selection_readouts(
         .collect()
 }
 
+/// The instant a cumulative point sits at: the end of its interval, or for
+/// the open interval the collected-through instant, else now, clamped into the
+/// interval and never in the future.
+fn cumulative_instant(
+    dataset: &ChartDataset,
+    interval: &Interval,
+    open: bool,
+    now: Timestamp,
+) -> Timestamp {
+    if !open {
+        return interval.end;
+    }
+    let at = dataset.observed_through().unwrap_or(now).min(now);
+    at.max(interval.start).min(interval.end)
+}
+
+struct CumulativeLine {
+    segments: Vec<Vec<PlotPoint>>,
+    gaps: Vec<f64>,
+    /// Interval index to the point instant of its running total.
+    instants: Vec<Option<Timestamp>>,
+}
+
+/// The running-total line of one series from the facts' cumulative cells; no
+/// arithmetic, only geometry. A missing cell has no point and a gap marker, a
+/// time hole only ends and restarts the line, and the line from a partial or
+/// missing prefix onward is dashed.
+fn cumulative_line(
+    entry: &Entry,
+    cumulative: &[CumulativeCell],
+    dataset: &ChartDataset,
+    metric: &MetricDescriptor,
+    axis: &TimeAxis,
+    now: Timestamp,
+    values: &mut Vec<f64>,
+) -> CumulativeLine {
+    let intervals = dataset.intervals();
+    let mut line = CumulativeLine {
+        segments: Vec::new(),
+        gaps: Vec::new(),
+        instants: vec![None; intervals.len()],
+    };
+    let mut started = false;
+    let mut joined = false;
+    let mut after_missing = false;
+    let mut last = 0.0;
+    for (index, (cell, total)) in entry.cells.iter().zip(cumulative).enumerate() {
+        let interval = &intervals[index];
+        let Some(value) = cell.value.as_ref().and(total.known_subtotal.as_ref()) else {
+            if cell.value.is_some() {
+                break;
+            }
+            if started {
+                line.gaps.push(position(axis, metric, interval));
+            }
+            joined = false;
+            after_missing = true;
+            continue;
+        };
+        let value = value.to_f64();
+        let arrives_dashed = index > 0 && cumulative[index - 1].quality != Quality::Complete;
+        let touching = index > 0 && intervals[index - 1].end == interval.start;
+        if !(joined && touching) {
+            line.segments.push(Vec::new());
+            if index == 0 {
+                values.push(0.0);
+                line.segments.last_mut().expect("segment").push(PlotPoint {
+                    x: axis.fraction(interval.start),
+                    value: 0.0,
+                    quality: Quality::Complete,
+                    dashed: false,
+                });
+            } else if started && !after_missing {
+                values.push(last);
+                line.segments.last_mut().expect("segment").push(PlotPoint {
+                    x: axis.fraction(interval.start),
+                    value: last,
+                    quality: Quality::Complete,
+                    dashed: false,
+                });
+            }
+        }
+        let at = cumulative_instant(dataset, interval, total.open, now);
+        line.instants[index] = Some(at);
+        values.push(value);
+        let has_prior = line
+            .segments
+            .last()
+            .is_some_and(|segment| !segment.is_empty());
+        line.segments.last_mut().expect("segment").push(PlotPoint {
+            x: axis.fraction(at),
+            value,
+            quality: cell.quality,
+            dashed: arrives_dashed && has_prior,
+        });
+        started = true;
+        joined = true;
+        after_missing = false;
+        last = value;
+    }
+    line
+}
+
 fn build_lines(
     facts: &CardFacts,
     dataset: &ChartDataset,
@@ -919,10 +1163,25 @@ fn build_lines(
     let headline = time_headline(facts, dataset, metric, clock);
     let axis = TimeAxis::new(dataset.range());
     let intervals = dataset.intervals();
+    let now = facts.source.now;
+    let accumulate =
+        facts.intent.accumulate && shown.iter().all(|entry| entry.cumulative.is_some());
     let mut values = Vec::new();
+    let mut instants: Vec<Vec<Option<Timestamp>>> = Vec::new();
     let series: Vec<LineSeries> = shown
         .iter()
         .map(|entry| {
+            if let (true, Some(cumulative)) = (accumulate, entry.cumulative.as_ref()) {
+                let line =
+                    cumulative_line(entry, cumulative, dataset, metric, &axis, now, &mut values);
+                instants.push(line.instants);
+                return LineSeries {
+                    label: entry.label.clone(),
+                    swatch: entry.swatch,
+                    segments: line.segments,
+                    gaps: line.gaps,
+                };
+            }
             let mut segments: Vec<Vec<PlotPoint>> = Vec::new();
             let mut open = false;
             for (index, cell) in entry.cells.iter().enumerate() {
@@ -948,6 +1207,7 @@ fn build_lines(
                                 x: position(&axis, metric, &intervals[index]),
                                 value,
                                 quality: cell.quality,
+                                dashed: false,
                             });
                         open = true;
                     }
@@ -958,17 +1218,24 @@ fn build_lines(
                 label: entry.label.clone(),
                 swatch: entry.swatch,
                 segments,
+                gaps: Vec::new(),
             }
         })
         .collect();
     let kind = scale_kind(facts.intent.bounded_percent, is_signed(facts));
     let rows = table_rows(facts, dataset, metric, clock);
+    let running_total = accumulate && facts.details.grain == Some(DetailGrain::IntervalGroup);
+    let overflow = accumulate
+        .then_some(facts.cumulative_overflow)
+        .flatten()
+        .map(|_| CUMULATIVE_OVERFLOW_MESSAGE.to_string());
     let Some(scale) = value_scale(&values, kind) else {
         return Built {
             headline,
-            message: message_of(&Outcome::NoKnownValues),
+            message: overflow.or_else(|| message_of(&Outcome::NoKnownValues)),
             rows,
             badges: badges_for(facts),
+            running_total,
             ..Built::default()
         };
     };
@@ -979,16 +1246,92 @@ fn build_lines(
         &values,
         line_x_labels(dataset, clock),
     );
+    let readouts = if accumulate {
+        cumulative_readouts(dataset, metric, &shown, &instants, clock)
+    } else {
+        selection_readouts(dataset, metric, &shown, clock)
+    };
     Built {
         headline,
         plot: Some(PlotModel::Lines { series, axes }),
         legend: legend_of(&shown),
         rows,
-        readouts: selection_readouts(dataset, metric, &shown, clock),
+        readouts,
         badges: badges_for(facts),
         footnote: None,
-        message: None,
+        message: overflow,
+        running_total,
     }
+}
+
+/// `Through 3:00 PM · $412 · this interval $18`, one clause per shown series.
+fn cumulative_readouts(
+    dataset: &ChartDataset,
+    metric: &MetricDescriptor,
+    shown: &[Entry],
+    instants: &[Vec<Option<Timestamp>>],
+    clock: ClockStyle,
+) -> Vec<String> {
+    let zone = dataset.timezone();
+    let short_range = dataset.range().seconds() <= 2 * 86_400;
+    dataset
+        .intervals()
+        .iter()
+        .enumerate()
+        .map(|(index, interval)| {
+            let at = instants
+                .iter()
+                .find_map(|series| series[index])
+                .unwrap_or(interval.end);
+            let through = if short_range {
+                let local = zone.local(at);
+                crate::clock::clock_text(
+                    clock,
+                    crate::clock::ClockParts {
+                        hour: local.hour as u8,
+                        minute: local.minute as u8,
+                        second: None,
+                        nanos: 0,
+                    },
+                )
+            } else {
+                instant_text_with(at, zone, clock)
+            };
+            let mut parts = vec![format!("Through {through}")];
+            for (entry, series) in shown.iter().zip(instants).take(MAX_READOUT_GROUPS) {
+                let cell = &entry.cells[index];
+                let group = if entry.key.is_empty() && shown.len() == 1 {
+                    String::new()
+                } else {
+                    format!("{}: ", entry.full_label)
+                };
+                let total = entry
+                    .cumulative
+                    .as_ref()
+                    .and_then(|cumulative| cumulative[index].known_subtotal.as_ref())
+                    .filter(|_| series[index].is_some())
+                    .map_or_else(
+                        || "no value".to_string(),
+                        |value| amount_text(value, &metric.unit),
+                    );
+                let this = cell.value.as_ref().map_or_else(
+                    || "no value".to_string(),
+                    |value| amount_text(value, &metric.unit),
+                );
+                parts.push(format!(
+                    "{group}{total} · this interval {this} · {}",
+                    quality_text(cell.quality, so_far(dataset, metric, interval))
+                ));
+            }
+            if shown.len() > MAX_READOUT_GROUPS {
+                parts.push(format!(
+                    "+{} more in Details",
+                    shown.len() - MAX_READOUT_GROUPS
+                ));
+            }
+            parts.join(" · ")
+        })
+        .collect()
 }
 
 fn bar_x_labels(dataset: &ChartDataset, bars: &[Bar], clock: ClockStyle) -> Vec<(f64, String)> {
@@ -1105,6 +1448,7 @@ fn build_bars(
         badges: badges_for(facts),
         footnote: None,
         message: None,
+        running_total: false,
     }
 }
 
@@ -1240,5 +1584,6 @@ fn build_ranked(
         badges: badges_for(facts),
         footnote,
         message: None,
+        running_total: false,
     }
 }

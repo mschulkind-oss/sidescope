@@ -11,7 +11,9 @@ mod palette;
 mod rank;
 mod widget;
 
-pub use draw::{draw_plot, hit_test, plot_frame};
+pub use draw::{
+    LabelBox, PlotStyle, axis_label_layout, draw_plot, hit_test, plot_frame, plot_frame_for,
+};
 pub use format::{
     amount_text, axis_time, axis_time_with, group_digits, instant_text, instant_text_with,
     interval_text, interval_text_with, local_text, local_text_with, range_text, range_text_with,

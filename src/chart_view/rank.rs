@@ -7,7 +7,7 @@ use super::model::RowKind;
 use super::palette::{Swatch, swatch_for};
 use crate::chart::dataset::{Cell, Quality};
 use crate::chart::decimal::ChartDecimal;
-use crate::chart::facts::{CardFacts, RowRole};
+use crate::chart::facts::{CardFacts, CumulativeCell, RowRole};
 
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -24,6 +24,8 @@ pub struct Entry {
     /// For last-observation reductions: index of the interval observed and
     /// whether it is the newest interval of the answer.
     pub observed: Option<(usize, bool)>,
+    /// Running total per interval, when the card accumulates.
+    pub cumulative: Option<Vec<CumulativeCell>>,
 }
 
 /// The plotted rows of the facts with their labels and swatches. Short labels
@@ -64,6 +66,7 @@ pub fn shown_entries(facts: &CardFacts) -> Vec<Entry> {
                         cells: row.cells.clone(),
                         breaks: row.breaks.clone(),
                         observed,
+                        cumulative: row.cumulative.clone(),
                     }
                 }
                 None => Entry {
@@ -77,6 +80,7 @@ pub fn shown_entries(facts: &CardFacts) -> Vec<Entry> {
                     cells: row.cells.clone(),
                     breaks: Vec::new(),
                     observed,
+                    cumulative: row.cumulative.clone(),
                 },
             }
         })

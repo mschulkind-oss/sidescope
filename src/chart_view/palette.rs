@@ -108,6 +108,9 @@ pub fn css(theme: &Theme) -> String {
 .chart-card .chart-plot:focus {{ outline: 2px solid {good}; outline-offset: 1px; }}
 .chart-card-popover .chart-table, .chart-card-popover .chart-table text {{ font-family: monospace; background: {card}; color: {body}; }}
 .chart-card-popover .chart-info {{ color: {body}; }}
+.chart-card .chart-compact-value {{ color: {title}; font-weight: 700; font-size: 1.9em; }}
+.chart-card .chart-compact-word {{ color: {muted}; font-size: 0.9em; }}
+.chart-card.chart-compact .chart-action {{ min-width: 22px; padding: 1px 6px; }}
 .chart-card .chart-action {{ background: {header}; color: {muted}; border: 1px solid {border}; border-radius: {btn_radius}px; font-size: 11px; min-height: 20px; padding: 1px 7px; }}
 "#,
         title = c(theme.title),

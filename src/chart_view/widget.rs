@@ -5,6 +5,7 @@
 use super::draw::{draw_plot, hit_test};
 use super::model::{ChartCardModel, PlotModel};
 use super::palette::ChartPalette;
+use crate::CardStyle;
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::RefCell;
@@ -23,6 +24,10 @@ struct Parts {
     headline_label: gtk::Label,
     headline_value: gtk::Label,
     headline_note: gtk::Label,
+    /// Compact face only: the muted `so far` / `last known` word.
+    word: gtk::Label,
+    /// Compact face only: the Details and Info pages of the one popover.
+    pages: Option<gtk::Stack>,
     subtitle: gtk::Label,
     badges: gtk::Label,
     banner: gtk::Label,
@@ -85,7 +90,7 @@ fn legend_markup(model: &ChartCardModel, palette: &ChartPalette) -> String {
 }
 
 fn table_text(model: &ChartCardModel) -> String {
-    let mut lines = vec![model.table_header().join("  |  ")];
+    let mut lines = vec![model.details_header().join("  |  ")];
     lines.extend(model.table_rows().iter().map(|row| row.join("  |  ")));
     if model.table_rows().is_empty() {
         lines.push("No rows".to_string());
@@ -96,6 +101,10 @@ fn table_text(model: &ChartCardModel) -> String {
 fn refresh(state: &State) {
     let (model, parts) = (&state.model, &state.parts);
     parts.title.set_label(model.title());
+    if model.style() == CardStyle::Compact {
+        refresh_compact(state);
+        return;
+    }
     match model.headline() {
         Some(headline) => {
             set_text(&parts.headline_label, Some(&headline.label));
@@ -131,6 +140,49 @@ fn refresh(state: &State) {
     parts.table.set_text(&table_text(model));
     parts.info.set_label(&model.info_lines().join("\n"));
     name_widget(parts.plot.upcast_ref(), model.accessible_name());
+}
+
+/// The compact face: title, big value with one muted word, the plot, banners
+/// and messages. Everything else lives in the popover and the accessible text.
+fn refresh_compact(state: &State) {
+    let (model, parts) = (&state.model, &state.parts);
+    set_text(&parts.headline_value, Some(&model.face_value()));
+    set_text(&parts.word, model.face_word());
+    let headline = model.headline_text();
+    parts
+        .headline_value
+        .update_property(&[gtk::accessible::Property::Label(&headline)]);
+    parts.headline_value.set_tooltip_text(Some(&headline));
+    for hidden in [
+        &parts.headline_label,
+        &parts.headline_note,
+        &parts.subtitle,
+        &parts.badges,
+        &parts.footnote,
+        &parts.readout,
+    ] {
+        set_text(hidden, None);
+    }
+    set_text(&parts.banner, model.banner());
+    set_text(&parts.message, model.message());
+    let has_plot = !matches!(model.plot(), PlotModel::Empty);
+    parts.plot.set_visible(has_plot);
+    parts
+        .plot
+        .set_content_height(model.preferred_plot_height().ceil() as i32);
+    parts.plot.queue_draw();
+    parts
+        .legend
+        .set_markup(&legend_markup(model, &state.palette));
+    parts.legend.set_visible(!model.legend().is_empty());
+    parts.table.set_text(&table_text(model));
+    parts.info.set_label(&model.info_lines().join("\n"));
+    name_widget(parts.plot.upcast_ref(), model.accessible_name());
+    let label = format!("Details and information for {}", model.title());
+    parts
+        .details
+        .update_property(&[gtk::accessible::Property::Label(&label)]);
+    parts.details.set_tooltip_text(Some(&label));
 }
 
 /// Sets the accessible label (what a screen reader announces) and keeps the
@@ -262,26 +314,69 @@ pub fn card_widget(
         .propagate_natural_height(true)
         .child(&info)
         .build();
-    let details = popover_button("chart-details", "Details", &scroll);
-    let info_button = popover_button("chart-info-button", "Info", &info_scroll);
-    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    actions.append(&details);
-    actions.append(&info_button);
-
-    for part in [
-        header.upcast_ref::<gtk::Widget>(),
-        subtitle.upcast_ref(),
-        badges.upcast_ref(),
-        banner.upcast_ref(),
-        message.upcast_ref(),
-        plot.upcast_ref(),
-        readout.upcast_ref(),
-        legend.upcast_ref(),
-        footnote.upcast_ref(),
-        actions.upcast_ref(),
-    ] {
-        card.append(part);
-    }
+    let compact = model.style() == CardStyle::Compact;
+    let word = label("chart-compact-word");
+    word.set_valign(gtk::Align::End);
+    let mut pages = None;
+    let details = if compact {
+        card.add_css_class("chart-compact");
+        title.set_wrap(false);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        title.set_valign(gtk::Align::Center);
+        headline.remove(&headline_value);
+        headline_value.set_wrap(false);
+        headline_value.add_css_class("chart-compact-value");
+        let stack = gtk::Stack::new();
+        stack.add_titled(&scroll, Some("details"), "Details");
+        stack.add_titled(&info_scroll, Some("info"), "Info");
+        let switcher = gtk::StackSwitcher::new();
+        switcher.set_stack(Some(&stack));
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        content.append(&switcher);
+        content.append(&stack);
+        pages = Some(stack);
+        let button = popover_button("chart-details", "⋯", &content);
+        button.set_focusable(true);
+        button.set_valign(gtk::Align::Center);
+        let value_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        value_row.append(&headline_value);
+        value_row.append(&word);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.append(&title);
+        row.append(&value_row);
+        row.append(&button);
+        card.append(&row);
+        for part in [
+            banner.upcast_ref::<gtk::Widget>(),
+            message.upcast_ref(),
+            plot.upcast_ref(),
+            legend.upcast_ref(),
+        ] {
+            card.append(part);
+        }
+        button
+    } else {
+        let details = popover_button("chart-details", "Details", &scroll);
+        let info_button = popover_button("chart-info-button", "Info", &info_scroll);
+        let actions = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        actions.append(&details);
+        actions.append(&info_button);
+        for part in [
+            header.upcast_ref::<gtk::Widget>(),
+            subtitle.upcast_ref(),
+            badges.upcast_ref(),
+            banner.upcast_ref(),
+            message.upcast_ref(),
+            plot.upcast_ref(),
+            readout.upcast_ref(),
+            legend.upcast_ref(),
+            footnote.upcast_ref(),
+            actions.upcast_ref(),
+        ] {
+            card.append(part);
+        }
+        details
+    };
 
     let shared: Shared = Rc::new(RefCell::new(State {
         model: model.clone(),
@@ -292,6 +387,8 @@ pub fn card_widget(
             headline_label,
             headline_value,
             headline_note,
+            word,
+            pages,
             subtitle,
             badges,
             banner,
@@ -326,7 +423,13 @@ pub fn card_widget(
             key,
             gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::space
         ) {
-            let details = key_state.borrow().parts.details.clone();
+            let (details, pages) = {
+                let state = key_state.borrow();
+                (state.parts.details.clone(), state.parts.pages.clone())
+            };
+            if let Some(pages) = pages {
+                pages.set_visible_child_name("details");
+            }
             details.popup();
             return glib::Propagation::Stop;
         }

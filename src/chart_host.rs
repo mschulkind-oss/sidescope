@@ -6,7 +6,7 @@
 use gtk::prelude::*;
 use serde_json::{Value, json};
 use sidescope::PresentOptions;
-use sidescope::chart::config::{ChartCardConfig, ChartSourceConfig, resolve_request};
+use sidescope::chart::config::{ChartCardConfig, ChartKind, ChartSourceConfig, resolve_request};
 use sidescope::chart::dataset::parse_native_snapshot;
 use sidescope::chart::error::{ChartError, ChartErrorKind};
 use sidescope::chart::state::{SourceInfo, SourceSnapshot};
@@ -212,12 +212,22 @@ pub fn sync_charts(
                     .map(|snapshot| build_model_with(&entry.card, snapshot, clock(entry), options))
             })
             .collect();
+        // Rebuild identity: id, kind, style and plot height; everything else
+        // updates in place.
         let same_cards = section.cards.len() == entries.len()
             && section
                 .cards
                 .iter()
                 .zip(entries)
-                .all(|((id, _), entry)| *id == entry.card.id);
+                .all(|((id, _), entry)| *id == entry.card.id)
+            && section.last.as_ref().is_none_or(|(previous, _, _)| {
+                previous.len() == entries.len()
+                    && previous.iter().zip(entries).all(|(old, new)| {
+                        old.card.kind == new.card.kind
+                            && old.card.style == new.card.style
+                            && old.card.plot_height == new.card.plot_height
+                    })
+            });
         if !same_cards {
             while let Some(child) = section.widget.first_child() {
                 section.widget.remove(&child);
@@ -556,6 +566,31 @@ fn demo_snapshot(
 
 /// Synthetic chart entries for a `charts-*` visual scenario, never live data.
 pub fn demo_entries(scenario: &str) -> Option<Vec<ChartEntry>> {
+    let compact = |mut entries: Vec<ChartEntry>| {
+        for entry in &mut entries {
+            entry.card.style = sidescope::CardStyle::Compact;
+        }
+        entries
+    };
+    match scenario {
+        "charts-compact" => demo_entries("charts-full").map(compact),
+        "charts-compact-states" => demo_entries("charts-partial").map(compact),
+        "charts-cumulative" => demo_entries("charts-partial").map(|entries| {
+            let mut entries = compact(entries);
+            entries.retain(|entry| entry.card.kind == ChartKind::TimeSeries);
+            for entry in &mut entries {
+                entry.card.accumulate = true;
+                entry.card.summary = Some(sidescope::chart::reduce::Reduction::Sum);
+                entry.card.plot_height = Some(120);
+            }
+            entries.truncate(1);
+            entries
+        }),
+        _ => demo_scenario_entries(scenario),
+    }
+}
+
+fn demo_scenario_entries(scenario: &str) -> Option<Vec<ChartEntry>> {
     let config = sidescope::parse_config(DEMO_CONFIG).expect("demo chart config is valid");
     let now = instant(LIVE_NOW);
     let (shape, kind) = match scenario {
@@ -789,5 +824,47 @@ mod tests {
                 assert_eq!(old, new);
             }
         }
+    }
+
+    /// Needs a display: it skips (visibly) where none exists and is exercised
+    /// by the headless compositor run.
+    #[test]
+    fn a_compact_card_has_one_labeled_menu_button_and_keeps_its_selection() {
+        if gtk::init().is_err() {
+            eprintln!("SKIPPED: no display for the compact widget test");
+            return;
+        }
+        let entries = demo_entries("charts-compact").expect("scenario");
+        let entry = &entries[0];
+        let snapshot = entry.snapshot.as_ref().expect("snapshot");
+        let model = build_model_with(
+            &entry.card,
+            snapshot,
+            entry.now.unwrap(),
+            Default::default(),
+        );
+        let palette = ChartPalette::from_theme(&sidescope::theme::THEMES[0]);
+        let widget = card_widget(&model, &palette, CardLayout::Wide);
+        let mut buttons = Vec::new();
+        let mut stack = vec![widget.clone()];
+        while let Some(current) = stack.pop() {
+            if current.is::<gtk::MenuButton>() {
+                buttons.push(current.clone());
+            }
+            let mut child = current.first_child();
+            while let Some(next) = child {
+                stack.push(next.clone());
+                child = next.next_sibling();
+            }
+        }
+        assert_eq!(buttons.len(), 1, "exactly one MenuButton");
+        assert!(buttons[0].is_focusable());
+        assert!(
+            buttons[0]
+                .tooltip_text()
+                .unwrap()
+                .starts_with("Details and information for")
+        );
+        assert!(update_card_widget(&widget, &model, &palette));
     }
 }
