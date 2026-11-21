@@ -72,7 +72,7 @@ A **sampled** metric is a gauge whose every value is a reading taken at its inte
 
 ### Cell consistency and currentness
 
-`complete` and `partial` require a value; `missing` requires null; any other quality word is refused. One further rule runs after validation and is easy to miss: **any interval that ends after the request's end instant has every `complete` cell downgraded to `partial`**, and `missing` stays missing. A bucket still accruing cannot be complete, whatever the producer says. A **sampled** metric is exempt: a reading at an instant is not an open bucket. A producer may additionally mark older buckets partial itself.
+`complete` and `partial` require a value; `missing` requires null; any other quality word is refused. Declared quality is kept as declared: a `complete`, `partial` or `missing` cell reaches the card unchanged, and nothing infers quality from a timestamp. In particular, an interval that ends after the request's end instant (the **open right edge**) is not downgraded. It is known so far and will grow; that is the temporal fact `open_right_edge` and the card's "so far", and it is separate from quality. A cell is uncertain only when the producer marks it `partial`, a mapped quality counter is nonzero, or the value is missing. (Before the open-interval fix, `complete` cells in such an interval were rewritten to `partial`, which turned a known total into a lower bound; sampled metrics were always exempt.)
 
 ### Decimals and time
 

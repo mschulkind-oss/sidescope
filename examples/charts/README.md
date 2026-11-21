@@ -65,9 +65,9 @@ same application with the same environment variable).
    Sidescope does not start, sync, or authenticate the collector; if it is stopped, the
    cards show the last answer or an unavailable banner, and **Collected through** in Info
    stays "unknown" because this CLI does not assert collection freshness.
-3. **Judge the result.** Open Details and Info on each card. Look for the labels
-   "list-price estimate" and "incomplete", the hatched "so far" bar for today, and the
-   coverage statement in Info. Compare a few totals with the CLI's own output.
+3. **Judge the result.** Open Details and Info on each card. Look for "incomplete" only where
+   something is truly unknown, the hatched "so far" bar for today, and the list-price
+   estimate note and coverage statement in Info. Compare a few totals with the CLI's own output.
 4. **Adopt it deliberately.** Only when satisfied, paste the tables you want into your real
    configuration by hand. Report problems with the exact card and Info text.
 

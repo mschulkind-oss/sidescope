@@ -695,11 +695,12 @@ fn fixtures_parse_into_valid_datasets() {
 }
 
 #[test]
-fn intervals_ending_after_the_request_downgrade_complete_to_partial() {
+fn intervals_ending_after_the_request_keep_the_declared_quality() {
     let current = parse_fixture("partial-current.json", "2026-11-20T15:00:00Z").unwrap();
     let cells = &current.series()[0].metrics["amount"];
     assert_eq!(cells[0].quality, Quality::Complete);
-    assert_eq!(cells[1].quality, Quality::Partial);
+    // An open interval is temporal, not uncertain: the declared quality stands.
+    assert_eq!(cells[1].quality, Quality::Complete);
     assert_eq!(cells[1].value.as_ref().unwrap().to_plain_string(), "2");
     let finished = parse_fixture("partial-current.json", "2026-11-22T00:00:00Z").unwrap();
     assert!(
@@ -1362,7 +1363,7 @@ fn a_v1_1_sampled_fixture_parses_and_keeps_its_breaks() {
 }
 
 #[test]
-fn a_sampled_metric_is_not_downgraded_at_the_right_edge_but_others_still_are() {
+fn sampled_and_unsampled_metrics_both_keep_their_declared_quality_at_the_right_edge() {
     // The request ends at 11:30: only the second interval ends after it.
     let sampled = parse_sampled(&fixture(SAMPLED), "2026-11-20T11:30:00Z").unwrap();
     let cells = &sampled.series()[0].metrics["observed_percent"];
@@ -1372,7 +1373,7 @@ fn a_sampled_metric_is_not_downgraded_at_the_right_edge_but_others_still_are() {
     let dataset = parse_sampled(&unsampled, "2026-11-20T11:30:00Z").unwrap();
     let cells = &dataset.series()[0].metrics["observed_percent"];
     assert_eq!(cells[0].quality, Quality::Complete);
-    assert_eq!(cells[1].quality, Quality::Partial);
+    assert_eq!(cells[1].quality, Quality::Complete);
 }
 
 #[test]

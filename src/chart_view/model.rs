@@ -249,7 +249,7 @@ fn quality_text(quality: Quality, so_far: bool) -> String {
         Quality::Partial => "partial",
         Quality::Missing => "missing",
     };
-    if so_far && quality != Quality::Complete {
+    if so_far {
         format!("{text} · so far")
     } else {
         text.to_string()
@@ -298,12 +298,6 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
         ),
         _ => String::new(),
     };
-    if let Some(metric) = metric
-        && metric.estimate
-        && built.plot.is_some()
-    {
-        built.badges.insert(0, "estimate".to_string());
-    }
     let legend_overflow = built.legend.len().saturating_sub(MAX_LEGEND_ENTRIES);
     built.legend.truncate(MAX_LEGEND_ENTRIES);
     let reading = match (dataset, facts.summary.as_ref()) {
@@ -316,7 +310,7 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
         Standing::Replayed => "replayed, not live".to_string(),
         Standing::Live(status) => freshness(snapshot, status, now),
     };
-    let access = accessible_name(
+    let mut access = accessible_name(
         facts.intent.kind,
         &title,
         metric.map(|metric| unit_text(&metric.unit)),
@@ -324,6 +318,9 @@ pub fn present_card(facts: &CardFacts) -> ChartCardModel {
         reading.as_deref(),
         &freshness,
     );
+    if dataset.is_some() && metric.is_some_and(|metric| metric.estimate) {
+        access.push_str(", estimated metric");
+    }
     ChartCardModel {
         card_id: facts.intent.id.clone(),
         kind: facts.intent.kind,
@@ -421,6 +418,11 @@ fn message_of(outcome: &Outcome) -> Option<String> {
     })
 }
 
+/// A fixed property of the metric, shown in Info and the accessible name, not
+/// as a badge on every refresh. It names no pricing basis: an estimate may be
+/// a percentage, a count or a forecast, and the source says how it was made.
+const ESTIMATE_CAVEAT: &str = "Estimate: a source-reported estimate, not a measurement; the source notices and the metric label give its basis";
+
 fn info_lines(facts: &CardFacts, dataset: Option<&ChartDataset>) -> Vec<String> {
     let snapshot = &facts.source.snapshot;
     let now = facts.source.now;
@@ -465,6 +467,9 @@ fn info_lines(facts: &CardFacts, dataset: Option<&ChartDataset>) -> Vec<String> 
     lines.push(format!("Stale after: {} s", info.stale_after_seconds));
     if let (Some(window), Some(zone)) = (&info.request_window, &zone) {
         lines.push(format!("Requested window: {}", interval_text(window, zone)));
+    }
+    if dataset.is_some() && facts.metric.as_ref().is_some_and(|metric| metric.estimate) {
+        lines.push(ESTIMATE_CAVEAT.to_string());
     }
     if let Some(dataset) = dataset {
         lines.push(format!(
@@ -598,6 +603,9 @@ fn table_rows(
     }
 }
 
+/// The one place a card says its newest interval is still open.
+const OPEN_INTERVAL_NOTE: &str = "includes the current interval · so far";
+
 fn sum_headline(
     known: Option<&ChartDecimal>,
     quality: Quality,
@@ -699,7 +707,7 @@ fn time_headline(
         metric,
         summary
             .includes_open_interval
-            .then(|| "includes the current interval · so far".to_string()),
+            .then(|| OPEN_INTERVAL_NOTE.to_string()),
     ))
 }
 
@@ -717,7 +725,7 @@ fn legend_of(entries: &[Entry]) -> Vec<LegendEntry> {
         .collect()
 }
 
-fn badges_for(facts: &CardFacts, current: bool) -> Vec<String> {
+fn badges_for(facts: &CardFacts) -> Vec<String> {
     let mut badges = Vec::new();
     if facts
         .intervals
@@ -725,9 +733,6 @@ fn badges_for(facts: &CardFacts, current: bool) -> Vec<String> {
         .is_some_and(|intervals| intervals.partial + intervals.missing > 0)
     {
         badges.push("incomplete".to_string());
-    }
-    if current {
-        badges.push("so far".to_string());
     }
     badges
 }
@@ -863,10 +868,6 @@ fn build_lines(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescrip
             }
         })
         .collect();
-    let current = facts
-        .summary
-        .as_ref()
-        .is_some_and(|summary| summary.includes_open_interval);
     let kind = scale_kind(facts.intent.bounded_percent, is_signed(facts));
     let rows = table_rows(facts, dataset, metric);
     let Some(scale) = value_scale(&values, kind) else {
@@ -874,7 +875,7 @@ fn build_lines(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescrip
             headline,
             message: message_of(&Outcome::NoKnownValues),
             rows,
-            badges: badges_for(facts, current),
+            badges: badges_for(facts),
             ..Built::default()
         };
     };
@@ -885,7 +886,7 @@ fn build_lines(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescrip
         legend: legend_of(&shown),
         rows,
         readouts: selection_readouts(dataset, metric, &shown),
-        badges: badges_for(facts, current),
+        badges: badges_for(facts),
         footnote: None,
         message: None,
     }
@@ -974,9 +975,6 @@ fn build_bars(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescript
             }
         })
         .collect();
-    let current = bars
-        .last()
-        .is_some_and(|bar| bar.so_far && !bar.segments.is_empty());
     let kind = scale_kind(facts.intent.bounded_percent, is_signed(facts));
     let rows = table_rows(facts, dataset, metric);
     let Some(scale) = value_scale(&totals, kind) else {
@@ -984,7 +982,7 @@ fn build_bars(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescript
             headline,
             message: message_of(&Outcome::NoKnownValues),
             rows,
-            badges: badges_for(facts, current),
+            badges: badges_for(facts),
             ..Built::default()
         };
     };
@@ -1000,8 +998,8 @@ fn build_bars(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescript
         },
         rows,
         readouts: selection_readouts(dataset, metric, &shown),
-        badges: badges_for(facts, current),
-        footnote: current.then(|| "* so far: the current interval is still open".to_string()),
+        badges: badges_for(facts),
+        footnote: None,
         message: None,
     }
 }
@@ -1101,7 +1099,7 @@ fn build_ranked(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescri
             subtotal.known_subtotal.as_ref(),
             subtotal.quality,
             metric,
-            None,
+            (current && summary == Reduction::Sum).then(|| OPEN_INTERVAL_NOTE.to_string()),
         );
         if headline.label == "Total" {
             headline.label = "Known subtotal".to_string();
@@ -1130,7 +1128,7 @@ fn build_ranked(facts: &CardFacts, dataset: &ChartDataset, metric: &MetricDescri
         legend: Vec::new(),
         rows: table,
         readouts,
-        badges: badges_for(facts, current && summary == Reduction::Sum),
+        badges: badges_for(facts),
         footnote,
         message: None,
     }

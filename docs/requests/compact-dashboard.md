@@ -28,7 +28,7 @@ Required behavior:
 - An open right-edge interval whose mapped quality counter is zero or absent counts as complete-so-far: summary quality `complete`, bound `exact`, exact value equal to the known subtotal.
 - `incomplete` and `at least` are reserved for a real unknown: a nonzero quality counter on a metric that declares nonnegative unknown contributions, a producer-declared partial cell, or a missing cell. A nonzero counter in the open interval still makes the total at least the known amount; a missing cell or gap stays unknown.
 - "So far" appears once on the main card, as the headline note or mark. It is not also a badge, a footnote and a label.
-- `estimate` (a list price, not an invoice) is a fixed property of the metric, so it is explained in Info and the accessible name, not as a badge repeated on every refresh.
+- `estimate` marks a source-reported estimate rather than a measurement. It is a fixed property of the metric, so it is explained generically in Info and the accessible name, not as a badge repeated on every refresh. The wording never assumes list prices or money: the basis, where there is one, comes from the producer's metric label and notices (the example money profile says list-price estimate, not an invoice, in its own labels).
 - Sampled gauges keep their semantics. The native output version, wire schemas, producer, sources and mappings are unchanged.
 - The full Details and Info keep the temporal truth (which interval is open) and the quality, and the headless `display` report uses the same presentation as the window.
 
@@ -61,3 +61,11 @@ In one headless instance a provider card showed a stale mark while its footer sa
 ## Related, already handled
 
 A separate report that a provider card labeled a model-specific weekly limit with the generic word "Weekly" was fixed in `a581e1e`, with permanent regressions. That fix is completed primary acceptance coverage for this work: it must stay fixed and its regressions must keep passing. It is not new work here.
+
+## Owner ruling: 12-hour clocks by default
+
+The owner ruled that every displayed time uses a 12-hour clock with AM/PM by default, with a global option to choose a 24-hour clock. This is a mandatory later requirement, not part of the open-interval repair, and is not implemented yet.
+
+- Scope: native UI clocks, chart axes, reading instants, Info, Details, weather, and the shared human-facing chart CLI presentation (the report `display` block and text output).
+- Unchanged: machine-readable RFC 3339 and ISO timestamps in reports, wire data and command arguments stay as they are; the preference affects presentation only.
+- Acceptance cue: with the default setting no human-facing time shows a 24-hour form, and the global option restores 24-hour display everywhere the default applied.

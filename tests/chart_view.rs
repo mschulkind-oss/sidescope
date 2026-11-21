@@ -498,17 +498,18 @@ fn the_open_current_day_is_marked_so_far() {
     assert!(bars[4].so_far);
     assert_eq!(
         bars[4].quality,
-        Quality::Partial,
-        "generic downgrade of the open bucket"
+        Quality::Complete,
+        "an open bucket is known so far, not partial"
     );
     assert!(model.x_labels().last().unwrap().1.ends_with('*'));
-    assert!(model.footnote().unwrap().contains("so far"));
-    assert!(model.badges().iter().any(|badge| badge == "so far"));
+    // "so far" is said once on the card: the headline note, not a badge or footnote.
+    assert!(model.footnote().is_none());
+    assert!(model.badges().is_empty());
     let headline = model.headline().unwrap();
-    assert_eq!(headline.label, "Known amount · incomplete");
+    assert_eq!(headline.label, "Total");
     assert!(headline.note.as_ref().unwrap().contains("so far"));
     let last_row = model.table_rows().last().unwrap();
-    assert_eq!(last_row[3], "partial · so far");
+    assert_eq!(last_row[3], "complete · so far");
 }
 
 #[test]
@@ -523,7 +524,16 @@ fn incomplete_totals_are_never_a_bare_total() {
         "producer did not declare nonnegative"
     );
     assert!(model.badges().iter().any(|badge| badge == "incomplete"));
-    assert!(model.badges().iter().any(|badge| badge == "estimate"));
+    assert!(
+        !model.badges().iter().any(|badge| badge == "estimate"),
+        "estimate is a fixed metric property shown in Info, not a badge"
+    );
+    assert!(
+        model
+            .info_lines()
+            .iter()
+            .any(|line| line.starts_with("Estimate: a source-reported estimate"))
+    );
 }
 
 #[test]

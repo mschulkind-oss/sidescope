@@ -144,7 +144,7 @@ impl ChartDataset {
             timezone,
             intervals,
             metrics,
-            mut series,
+            series,
             notices,
         } = parts;
         if intervals.len() > MAX_INTERVALS {
@@ -253,26 +253,6 @@ impl ChartDataset {
                     };
                     if !consistent {
                         return Err(invalid("cell value does not match its quality"));
-                    }
-                }
-            }
-        }
-        let sampled_ids: HashSet<&str> = metrics
-            .iter()
-            .filter(|metric| metric.sampled)
-            .map(|metric| metric.id.as_str())
-            .collect();
-        for (index, interval) in intervals.iter().enumerate() {
-            if interval.end > request.window.end {
-                for item in &mut series {
-                    for (id, cells) in item.metrics.iter_mut() {
-                        // A reading at an instant is not an open bucket.
-                        if sampled_ids.contains(id.as_str()) {
-                            continue;
-                        }
-                        if cells[index].quality == Quality::Complete {
-                            cells[index].quality = Quality::Partial;
-                        }
                     }
                 }
             }

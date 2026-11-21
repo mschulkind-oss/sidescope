@@ -79,7 +79,7 @@ plotted complete exact exact=0.1203
 rows 3, grain interval-group
 ```
 
-A bucket still open at the right edge is not a complete total. The next answer carries two buckets marked `open`:
+A bucket still open at the right edge is not missing data: its value is known so far, and the producer's quality counter alone says whether anything in it is unknown. The next answer carries two buckets marked `open` and no unpriced response, so the total stays exact and `open_right_edge` is the only trace:
 
 <!-- cookbook: run -->
 ```bash
@@ -93,7 +93,7 @@ sidescope charts replay --config examples/charts/agent-activity-filtered.toml \
 Prints:
 
 ```text
-partial at-least exact=0 open_right_edge=true partial=2 complete=1
+complete exact exact=0 open_right_edge=true partial=0 complete=3
 ```
 
 Assert intent, not just success. The pattern below is the whole point of the loop: `jq -e` exits non-zero when the chart is not what you meant.

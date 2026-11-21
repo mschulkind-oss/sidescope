@@ -366,11 +366,16 @@ fn an_interval_ending_after_the_request_is_an_open_right_edge() {
     let facts = facts(&card(ChartKind::TimeBars), &json);
     let intervals = facts.intervals.unwrap();
     assert!(intervals.open_right_edge);
+    // The open day is known so far: nothing makes it partial but a producer or
+    // mapper declaration.
     assert_eq!(
         (intervals.complete, intervals.partial, intervals.total),
-        (1, 1, 2)
+        (2, 0, 2)
     );
-    assert!(facts.summary.unwrap().includes_open_interval);
+    let summary = facts.summary.unwrap();
+    assert!(summary.includes_open_interval);
+    assert_eq!(summary.quality, Quality::Complete);
+    assert_eq!(summary.bound, Bound::Exact);
 }
 
 // ---------- gauges ----------

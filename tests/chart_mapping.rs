@@ -433,7 +433,7 @@ fn a_later_answer_with_a_corrected_old_bucket_replaces_rather_than_accumulates()
 }
 
 #[test]
-fn a_bucket_ending_after_the_request_instant_is_partial() {
+fn a_bucket_ending_after_the_request_instant_keeps_its_mapped_quality() {
     let late = map(
         &plain(),
         &json!({
@@ -447,7 +447,8 @@ fn a_bucket_ending_after_the_request_instant_is_partial() {
     .unwrap();
     assert_eq!(
         observed(&late, 0, "cost"),
-        cells(&[(Some("1"), Complete), (Some("2"), Partial)])
+        cells(&[(Some("1"), Complete), (Some("2"), Complete)]),
+        "an open bucket with no unpriced response is known so far, not partial"
     );
 }
 
@@ -819,7 +820,11 @@ fn the_profile_maps_five_calendar_days_across_the_fall_back_day() {
         .unwrap();
     assert_eq!(total.to_plain_string(), "9.975");
     let b = observed(&dataset, 1, "metered_cost");
-    assert_eq!(b[4], (Some("0.4".into()), Partial), "today is provisional");
+    assert_eq!(
+        b[4],
+        (Some("0.4".into()), Complete),
+        "today is open (so far) but nothing in it is unpriced"
+    );
     assert!(b[..4].iter().all(|c| c.1 == Complete));
 }
 

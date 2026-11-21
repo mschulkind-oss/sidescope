@@ -299,7 +299,7 @@ fn series_subscription_metered_total_is_exact_and_channels_stack_unaffected() {
 
 // jq '.buckets[]|.state' series-open-bucket.json => null, "open", "open".
 #[test]
-fn series_open_bucket_downgrades_the_open_right_edge() {
+fn series_open_bucket_is_known_so_far_not_partial() {
     let scratch = Scratch::new("compat-open");
     let config = money_config(
         &scratch,
@@ -315,8 +315,11 @@ fn series_open_bucket_downgrades_the_open_right_edge() {
     assert_eq!(out.code, 0, "{}", out.stdout);
     let intervals = &out.card("c")["intervals"];
     assert_eq!(intervals["open_right_edge"], true);
-    assert_eq!(intervals["partial"], 2);
-    assert_eq!(intervals["complete"], 1);
+    // The open buckets carry no unpriced response: known so far, not partial.
+    assert_eq!(intervals["partial"], 0);
+    assert_eq!(intervals["complete"], 3);
+    assert_eq!(out.card("c")["summary"]["quality"], "complete");
+    assert_eq!(out.card("c")["summary"]["bound"], "exact");
 }
 
 // jq '.buckets[]|[.start,.end]' series-dst-23-hour-day.json: 2026-03-08T05:00Z
