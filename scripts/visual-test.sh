@@ -115,11 +115,18 @@ if ! swaymsg -t get_tree | jq -e '[.. | objects | select(.name? == "Sidescope")]
 fi
 # Headless Sway has no physical keyboard. Keep a virtual keyboard attached
 # while testing activation; otherwise GTK never receives active toplevel state.
-wtype -d 60000 'abc' > "$RUNTIME/keyboard.log" 2>&1 & keyboard_pid=$!
+# It must outlive the whole suite: a typing wtype exits after 180 s, and a
+# one-shot key sent with no device on the seat loses its press. This wtype holds
+# a non-typing virtual keyboard for an hour (it sleeps before its only key) and
+# this script's cleanup trap ends it; require_keyboard names a lost one.
+wtype -s 3600000 -k Shift_L > "$RUNTIME/keyboard.log" 2>&1 & keyboard_pid=$!
 sleep 0.5
-if ! kill -0 "$keyboard_pid" 2>/dev/null; then
-  echo 'Virtual keyboard exited before focus tests' >&2; exit 1
-fi
+require_keyboard() {
+  kill -0 "$keyboard_pid" 2>/dev/null \
+    && [[ $(swaymsg -t get_inputs | jq '[.[] | select(.type == "keyboard")] | length') -ge 1 ]] \
+    || { echo 'managed virtual keyboard is gone from the seat' >&2; exit 1; }
+}
+require_keyboard
 # Sample plain header/footer pixels as well as full captures: the focus change must
 # come from Sway, affect both ends of the column, and reverse when focus leaves.
 assert_focus_transition() {

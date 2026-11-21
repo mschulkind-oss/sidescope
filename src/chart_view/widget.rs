@@ -435,27 +435,6 @@ pub fn card_widget(
             details.popup();
             return glib::Propagation::Stop;
         }
-        if std::env::var_os("SIDESCOPE_VISUAL_GEOMETRY").is_some() {
-            let open = key_state
-                .borrow()
-                .parts
-                .details
-                .popover()
-                .is_some_and(|popover| popover.is_visible());
-            eprintln!("CHART_PLOT_KEY key={key:?} details_open={open}");
-        }
-        if key == gtk::gdk::Key::Escape {
-            // The plot keeps focus when Details opens from the keyboard, so it
-            // sees Escape first: close the open popover before clearing the selection.
-            let details = key_state.borrow().parts.details.clone();
-            if details
-                .popover()
-                .is_some_and(|popover| popover.is_visible())
-            {
-                details.popdown();
-                return glib::Propagation::Stop;
-            }
-        }
         if step(&key_state, key) {
             glib::Propagation::Stop
         } else {

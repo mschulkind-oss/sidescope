@@ -16,6 +16,7 @@ To verify a candidate without a window, see the [chart cookbook](../../docs/char
 | [`agent-activity-quota.toml`](./agent-activity-quota.toml) | Opt-in Claude plan quota profile: estimated contribution cards and observed utilization cards, run through the two wrappers below. Contains no money |
 | [`quota-estimate.py`](./quota-estimate.py) | Python 3 (standard library) wrapper: runs one `agent-activity ledger series` query and prints a `sidescope-chart-v1` answer of estimated quota points, exact decimals, unit `percentage points`. `--convert-stdin` converts an answer from standard input and runs nothing |
 | [`quota-observed.py`](./quota-observed.py) | Python 3 wrapper: runs one `agent-activity quota series` query and prints a `sidescope-chart-v1.1` sampled gauge of one account and window, with breaks at resets and long gaps. Same `--convert-stdin` mode |
+| [`compact-dashboard.toml`](./compact-dashboard.toml) | Synthetic compact-dashboard configuration: `clock`, `layout`, `cpu.cores`, and three compact cards (one cumulative) over the two synthetic commands above. Copy the tables you want; replace the path placeholder |
 
 ## Reading the usage-cost profile
 

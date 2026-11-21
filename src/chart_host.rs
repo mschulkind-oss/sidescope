@@ -576,8 +576,8 @@ pub fn demo_entries(scenario: &str) -> Option<Vec<ChartEntry>> {
         "charts-compact" => demo_entries("charts-full").map(compact),
         "charts-compact-dashboard" => demo_entries("charts-full").map(|entries| {
             // Three compact cards for the owner-sized screenshot: Today (running
-            // total), Two-day total and By project; the latency card is dropped.
-            let titles = ["Today", "Two-day total", "By project"];
+            // total), Period total and By project; the latency card is dropped.
+            let titles = ["Today", "Period total", "By project"];
             let mut entries = compact(entries);
             entries.truncate(3);
             for (entry, title) in entries.iter_mut().zip(titles) {

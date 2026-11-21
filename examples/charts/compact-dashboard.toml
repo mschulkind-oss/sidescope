@@ -1,0 +1,58 @@
+# Synthetic compact-dashboard example: three compact chart cards over the
+# synthetic spend and latency commands, a heatmap for the CPU cores and the
+# charts section listed first so a card is on screen without scrolling.
+#
+# Sidescope never loads this file by itself. Copy the tables you want into your
+# own configuration file; replace /REPLACE/WITH/PATH with this repository's
+# `examples/charts` directory. Commands run with this application's authority,
+# not in a sandbox.
+
+clock = "12h"                      # "24h" switches every displayed time; protocol timestamps stay RFC 3339
+layout = ["charts", "cpu", "ram"]  # listed sections in this order; anything unlisted is hidden
+
+[cpu]
+cores = "heatmap"                  # "auto" = grid up to eight cores, heatmap above
+
+[[chart_sources]]
+id = "spend"
+command = ["/REPLACE/WITH/PATH/synthetic-spend.sh", "--from", "{from}", "--to", "{to}", "--timezone", "{timezone}"]
+format = "sidescope-chart-v1"
+window = "3h"
+timezone = "UTC"
+
+[[chart_sources]]
+id = "latency"
+command = ["/REPLACE/WITH/PATH/synthetic-latency.sh", "--from", "{from}", "--to", "{to}", "--timezone", "{timezone}"]
+format = "sidescope-chart-v1"
+window = "3h"
+timezone = "UTC"
+
+[[chart_cards]]
+id = "spend-running"
+title = "Spend so far"
+source = "spend"
+kind = "time-series"
+metric = "amount"
+summary = "sum"
+accumulate = true                  # one running total over all projects; its end equals the headline
+style = "compact"
+plot_height = 120
+
+[[chart_cards]]
+id = "spend-by-project"
+title = "By project"
+source = "spend"
+kind = "ranked-bars"
+metric = "amount"
+group_by = ["project"]
+style = "compact"
+
+[[chart_cards]]
+id = "latency"
+title = "Latency"
+source = "latency"
+kind = "time-series"
+metric = "latency_ms"
+group_by = ["service"]
+summary = "last"
+style = "compact"

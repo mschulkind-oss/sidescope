@@ -1770,11 +1770,16 @@ fn test_compact_dashboard_geometry(
     narrow: &gtk::Box,
 ) {
     let (window, wide, narrow) = (window.clone(), wide.clone(), narrow.clone());
-    let mut reported = (0, 0);
+    let (mut reported, mut previous) = ((0, 0), (0, 0));
     glib::timeout_add_local(Duration::from_millis(400), move || {
         let stack = if wide.is_mapped() { &wide } else { &narrow };
         let size = (window.width(), window.height());
-        if size == reported || size.0 == 0 {
+        // A resize passes through transient sizes whose cards are squeezed
+        // (observed: a 360 px window with a 22 px card); measure only once the
+        // size has held for a full tick.
+        let settled = size == previous;
+        previous = size;
+        if !settled || size == reported || size.0 == 0 {
             return glib::ControlFlow::Continue;
         }
         let root: gtk::Widget = stack.clone().upcast();

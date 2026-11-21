@@ -1,44 +1,26 @@
 ---
 title: "Compact dashboard tasks"
 date: 2026-11-21
-status: accepted
+status: in-review
 stage: BUILT
-next: "Final stage: one full gate, just done and just test-visual with full logs, then mark the QA record verified"
-depends-on:
-  - ../design/compact-dashboard-plan.md
+next: "Owner checks the compact dashboard on a real desktop; optional backlog below stays unbuilt until asked"
 tags: [tasks, dashboard, charts]
-summary: "Checklist for building the compact dashboard; fences, red tests, gates and commit messages are in the plan."
+summary: "What remains after the compact dashboard was built, verified on invented data and graduated to a reference."
 ---
 
 # Compact dashboard tasks
 
-Each task is one commit with its red test first. Details, fences and gates are in the [plan](../design/compact-dashboard-plan.md); behavior is in the [design](../design/compact-dashboard.md). The two bug repairs (`a581e1e`, `d9a9d59`) are done; their regressions are acceptance coverage.
+The compact dashboard is built, reviewed, repaired and documented in the [reference](../reference/compact-dashboard.md). Evidence, every red run and every unverified limit are in the [QA record](../qa/compact-dashboard.md). The request is [recorded here](../requests/compact-dashboard.md).
 
-## Shared foundation (serial, one worker)
+## Remaining verification (needs the owner's host)
 
-- [x] F1: `clock`, `cpu`, `layout`, card keys, validation, schema and key matrix, `ClockStyle` formatter, `PresentOptions`, CLI wiring, weather helper, mechanical struct-literal updates.
-- [x] F2: pure `layout`, `cpu_cores` and grouped money interfaces; rewrite `USD`-suffix assertions.
-- [x] F3: cumulative facts, overflow index, report rows and intent keys.
+- [ ] Look at the compact dashboard at 640 and 378 px on a real Sway desktop with real accounts; the jail only has invented data.
+- [ ] Listen to the accessibility tree with a screen reader; none was run.
+- [ ] Reproduce the stale Claude mark beside a recent fetch time, if it recurs; it is unconfirmed and untouched, and a reproduction gets a failing regression first.
 
-## Dashboard and CPU lane (after F3, parallel with the chart lane)
+## Optional backlog (unbuilt)
 
-- [x] D1: heatmap, grid and hidden CPU views; typed `Card.cores`; keyboard and caption.
-- [x] D2: ordered sections, chart band placement, density groups, 12-hour footer and weather.
-
-## Chart presentation lane (after F3, parallel with the dashboard lane)
-
-- [x] C1: compact face, one control, marks, ranked-row marks.
-- [x] C2: plot style, measured margins, tick thinning at 640 and 378 px.
-- [x] C3: cumulative line, gap marks, Details column, overflow message.
-
-## Integration and verification (serial, after both lanes)
-
-- [x] Synthetic compact scenarios added to `scripts/visual-charts.sh` (no-warning assertion); 640/378 px captures by the review probe.
-- [x] The visual suite also runs the display-backed compact widget test, the explicit-layout order and lone-card width checks, and 32-core heatmap rows at 640 and 378 px (one and two), with 9-core, grid and hidden cases.
-- [x] Docs: README, guide, example config, reference pages, QA record, roadmap.
-- [ ] Full gate once, `just done` and `just test-visual`, full logs and exit codes kept; record the unexplained earlier exit 101.
-
-## Not built
-
-- [x] Previous-day comparison (design section 9): optional follow-up; `compare` stays rejected.
-- [x] The Claude stale mark beside a recent fetch time: unconfirmed; a reproduction gets its own failing regression first.
+- [ ] Previous-day comparison: `compare` stays rejected; the rules a later design must follow are in the [reference](../reference/compact-dashboard.md#negative-space).
+- [ ] m4: a test for the cumulative prefix-overflow branch that the total does not share (`CUMULATIVE_OVERFLOW_MESSAGE`).
+- [ ] m5: investigate the per-part Screen-fit budget per group.
+- [ ] Observe popover Info/Details text, keyboard traversal and focus across theme updates in GTK.

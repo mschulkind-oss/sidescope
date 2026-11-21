@@ -55,6 +55,7 @@ chart_capture_pair() { # prefix: top and bottom at 640px, then 378px
 }
 
 run_chart_suite() {
+  require_keyboard
   local scenario prefix log
   local base="${CAPTURE%.png}-charts"
   mkdir -p "$XDG_CONFIG_HOME/sidescope"
@@ -157,27 +158,23 @@ run_chart_suite() {
   for _ in {1..40}; do grep -q 'CHART_FOCUS plot_focused=true' "$log" && break; sleep 0.25; done
   grep -q 'CHART_FOCUS plot_focused=true' "$log"
   grep -q 'CHART_A11Y plot_label=true card_label=true' "$log"
-  # The virtual keyboard can drop the first events after a window maps; resend
-  # until the app reports the popover, never assuming one attempt landed.
-  for _ in {1..4}; do
-    wtype -d 200 'abc' -k Return
-    for _ in {1..10}; do grep -q 'CHART_DETAILS visible=true' "$log" && break; sleep 0.25; done
-    grep -q 'CHART_DETAILS visible=true' "$log" && break
-  done
+  # One send, then wait for the app's acknowledgement; the seat keyboard is
+  # checked first so a lost device is named instead of masquerading as a drop.
+  require_keyboard
+  wtype -d 200 'abc' -k Return
+  for _ in {1..40}; do grep -q 'CHART_DETAILS visible=true' "$log" && break; sleep 0.25; done
+  grep -q 'CHART_DETAILS visible=true' "$log" || { echo 'Details did not open after one Return' >&2; cat "$log" >&2; return 1; }
   for _ in {1..40}; do grep -q 'CHART_DETAILS_UPDATE' "$log" && break; sleep 0.25; done
   grep -q 'CHART_DETAILS visible=true' "$log"
   grep -q 'CHART_DETAILS_UPDATE visible=true same_widgets=true' "$log"
   chart_geometry
   grim -g "$x,$y ${width}x${height}" "$base-details-open.png"
   grim -o HEADLESS-1 "$base-details-open-output.png"
-  # Like the opening Return, one Escape can be dropped by the virtual keyboard
-  # (observed in two of three runs); resend until the app reports the close.
-  for _ in {1..4}; do
-    wtype -k Escape
-    for _ in {1..10}; do grep -q 'CHART_DETAILS visible=false' "$log" && break; sleep 0.25; done
-    grep -q 'CHART_DETAILS visible=false' "$log" && break
-  done
-  grep -q 'CHART_DETAILS visible=false' "$log"
+  # Escape closes the open Details popover (GTK handles it), sent once.
+  require_keyboard
+  wtype -k Escape
+  for _ in {1..40}; do grep -q 'CHART_DETAILS visible=false' "$log" && break; sleep 0.25; done
+  grep -q 'CHART_DETAILS visible=false' "$log" || { echo 'Details did not close after one Escape' >&2; cat "$log" >&2; return 1; }
   if grep -Ei 'panicked|CRITICAL|Gtk-WARNING|Adwaita-WARNING' "$log"; then cat "$log" >&2; return 1; fi
   printf 'Chart Details keyboard and in-place update verified: %s-details-open.png\n' "$base"
 

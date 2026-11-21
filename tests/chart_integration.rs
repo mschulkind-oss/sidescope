@@ -216,3 +216,19 @@ fn no_chart_configuration_means_no_chart_state() {
     assert!(runtime.snapshots().is_empty());
     assert!(runtime.poll().is_empty());
 }
+
+#[test]
+fn the_compact_dashboard_example_parses_and_its_cards_are_compact() {
+    let text =
+        std::fs::read_to_string(format!("{ROOT}/examples/charts/compact-dashboard.toml")).unwrap();
+    let config = parse_config(&text).expect("shipped compact example stays valid");
+    assert_eq!(config.chart_cards.len(), 3);
+    assert!(
+        config
+            .chart_cards
+            .iter()
+            .all(|card| { card.style == sidescope::CardStyle::Compact })
+    );
+    assert!(config.chart_cards[0].accumulate);
+    assert_eq!(config.layout.as_ref().map(Vec::len), Some(3));
+}

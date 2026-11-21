@@ -25,7 +25,7 @@ This is a routing table, not a feature catalog or a progress log. Details live i
 
 ## Compact dashboard
 
-1. [Verify the compact dashboard](docs/tasks/compact-dashboard.md) — built from the accepted [design](docs/design/compact-dashboard.md) and [plan](docs/design/compact-dashboard-plan.md); the final full gate and visual suite remain.
+1. [Verify the compact dashboard on the host](docs/tasks/compact-dashboard.md) — built and verified on invented data only; the real desktop, accounts and screen reader remain, with the optional unbuilt backlog, in the [QA record](docs/qa/compact-dashboard.md) and the [reference](docs/reference/compact-dashboard.md).
 
 ## ▶️ Actionable
 

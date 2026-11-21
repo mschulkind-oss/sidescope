@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by visual-test.sh inside its private compositor/session.
 run_density_suite() {
+  require_keyboard
   local scenario theme density prefix log x y width height
   for scenario in ${SIDESCOPE_DENSITY_SCENARIOS:-screen-fit fit-controls fit-theme fit-details fit-info fit-report-details fit-report-info fit-missing fit-extreme fit-errors fit-high fit-sensors-zero fit-sensors-missing fit-sensors-error fit-stale-quota}; do
     for theme in original paper terminal; do
