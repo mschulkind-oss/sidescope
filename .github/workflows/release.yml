@@ -22,7 +22,7 @@ jobs:
             echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $package_version" >&2
             exit 1
           fi
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
       - name: Run quality gate in Nix shell
         run: nix develop --command just check-ci
       - name: Install Ubuntu development libraries
