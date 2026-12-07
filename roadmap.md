@@ -47,6 +47,7 @@ No immediate ruling blocks the design work. The two live questions in the [desig
 
 | Blocked on | Clears when |
 | --- | --- |
+| Upstream `tokenbadger` stable all-plans quota JSON schema | `tokenbadger` ships its stable all-plans quota JSON; switch the AI usage widget (`src/main.rs`, `src/lib.rs`, `docs/guide.md`) from `ai-usagebar usage --json` to `tokenbadger` so Sidescope needs no AI credentials at all |
 | Host-native library/build and real Sway desktop unavailable inside this jail | Owner runs `just doctor`, `just build`, then `just dev` on their workstation and reports any output; see [QA limits](docs/qa/prototype.md#not-established) |
 
 ## 🧊 Icebox
