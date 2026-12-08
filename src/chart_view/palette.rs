@@ -56,10 +56,12 @@ pub struct ChartPalette {
     pub grid: Color,
     pub baseline: Color,
     pub background: Color,
+    pub track: Color,
     pub accent: Color,
     pub other: Color,
     pub unknown: Color,
     pub ramp: [Color; CATEGORY_COUNT],
+    pub bar_radius: f64,
     pub font: String,
 }
 
@@ -71,10 +73,12 @@ impl ChartPalette {
             grid: theme.plot.grid,
             baseline: theme.muted,
             background: theme.card,
+            track: Color(theme.border.0, theme.border.1, theme.border.2, 0.45),
             accent: theme.good,
             other: theme.neutral,
             unknown: theme.muted,
             ramp: CATEGORY_RAMP,
+            bar_radius: (f64::from(theme.radius) / 3.0).clamp(0.0, 4.0),
             font: theme.font.to_string(),
         }
     }
@@ -93,23 +97,25 @@ impl ChartPalette {
 /// after the theme stylesheet.
 pub fn css(theme: &Theme) -> String {
     let c = |color: Color| color.css();
+    let btn_radius = theme.radius.min(4);
     format!(
-        r#".chart-card .chart-title {{ color: {title}; font-weight: {weight}; }}
-.chart-card .chart-headline-value {{ color: {title}; font-weight: 700; }}
-.chart-card .chart-headline-label, .chart-card .chart-subtitle, .chart-card .chart-note, .chart-card .chart-legend {{ color: {muted}; }}
-.chart-card .chart-readout {{ color: {body}; min-height: 1.2em; }}
+        r#".chart-card .chart-title {{ color: {title}; font-weight: {weight}; font-size: 15px; }}
+.chart-card .chart-headline-value {{ color: {title}; font-weight: 700; font-size: 16px; }}
+.chart-card .chart-headline-label, .chart-card .chart-subtitle, .chart-card .chart-note, .chart-card .chart-legend {{ color: {muted}; font-size: 12px; }}
+.chart-card .chart-readout {{ color: {body}; font-size: 12px; min-height: 1.2em; }}
 .chart-card .chart-banner {{ background: {header}; color: {warning}; border-radius: 4px; padding: 2px 6px; }}
 .chart-card .chart-message {{ color: {muted}; padding: 8px 0; }}
 .chart-card .chart-plot:focus {{ outline: 2px solid {good}; outline-offset: 1px; }}
 .chart-card-popover .chart-table, .chart-card-popover .chart-table text {{ font-family: monospace; background: {card}; color: {body}; }}
 .chart-card-popover .chart-info {{ color: {body}; }}
-.chart-card .chart-action {{ background: {header}; color: {body}; min-height: 22px; padding: 1px 8px; }}
+.chart-card .chart-action {{ background: {header}; color: {muted}; border: 1px solid {border}; border-radius: {btn_radius}px; font-size: 11px; min-height: 20px; padding: 1px 7px; }}
 "#,
         title = c(theme.title),
         weight = theme.title_weight,
         muted = c(theme.muted),
         body = c(theme.body),
         header = c(theme.header),
+        border = c(theme.border),
         warning = c(theme.warning),
         good = c(theme.good),
         card = c(theme.card),

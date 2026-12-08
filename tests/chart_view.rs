@@ -965,6 +965,37 @@ fn ranked_bars_show_top_five_other_and_a_separate_unknown() {
 }
 
 #[test]
+fn ranked_bars_use_solid_theme_accent_for_complete_named_rows() {
+    let snapshot = past_ranked(&[
+        complete("Alpha", &["5", "5"]),
+        complete("Beta", &["5", "5"]),
+        group("Gamma", &[Some("5"), Some("5")], &["complete", "partial"]),
+    ]);
+    let model = model_at(
+        &grouped(card(ChartKind::RankedBars, "amount"), "project"),
+        &snapshot,
+    );
+    let mut img = render(&model, 400, None);
+    let (w, _, data) = pixels(&mut img);
+    let row0_colors = colors_in(&mut img, 150, 200, 9, 13);
+    let row1_colors = colors_in(&mut img, 150, 200, 31, 35);
+    let row2_colors = colors_in(&mut img, 150, 200, 53, 57);
+    assert_eq!(row0_colors, 1, "complete named row 0 must be solid");
+    assert_eq!(row1_colors, 1, "complete named row 1 must be solid");
+    assert!(row2_colors >= 2, "partial named row 2 must be hatched");
+    let px0 = &data[(11 * w + 170) * 4..(11 * w + 170) * 4 + 4];
+    let px1 = &data[(33 * w + 170) * 4..(33 * w + 170) * 4 + 4];
+    assert_eq!(px0, px1, "complete named rows share the same theme accent");
+    let accent = palette().accent;
+    let want_r = (accent.0 * 255.0).round() as i16;
+    let want_g = (accent.1 * 255.0).round() as i16;
+    let want_b = (accent.2 * 255.0).round() as i16;
+    assert!((i16::from(px0[2]) - want_r).abs() <= 1);
+    assert!((i16::from(px0[1]) - want_g).abs() <= 1);
+    assert!((i16::from(px0[0]) - want_b).abs() <= 1);
+}
+
+#[test]
 fn other_aggregates_quality_like_named_bars() {
     let snapshot = past_ranked(&[
         complete("Example A", &["1", "1"]),

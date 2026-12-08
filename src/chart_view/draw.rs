@@ -228,6 +228,22 @@ fn draw_bars(
     }
 }
 
+fn rounded_rect(cr: &Context, x: f64, y: f64, w: f64, h: f64, radius: f64) {
+    let r = radius.min(w / 2.0).min(h / 2.0);
+    if r <= 0.0 {
+        cr.rectangle(x, y, w, h);
+        return;
+    }
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let pi = std::f64::consts::PI;
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -half_pi, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, half_pi);
+    cr.arc(x + r, y + h - r, r, half_pi, pi);
+    cr.arc(x + r, y + r, r, pi, 3.0 * half_pi);
+    cr.close_path();
+}
+
 fn ranked_row_height(rows: usize, height: f64) -> f64 {
     (height / rows.max(1) as f64).min(RANKED_ROW_LIMIT)
 }
@@ -273,17 +289,38 @@ fn draw_ranked(
             let end = bar_x + scale.fraction(value) * bar_w;
             let (x, w) = (zero_x.min(end), (end - zero_x).abs().max(1.5));
             let (y, h) = (top + row_h * 0.2, row_h * 0.6);
-            paint(cr, palette.color(row.swatch), 1.0);
-            cr.rectangle(x, y, w, h);
+            if scale.min >= 0.0 {
+                paint(cr, palette.track, 1.0);
+                rounded_rect(cr, bar_x, y, bar_w, h, palette.bar_radius);
+                let _ = cr.fill();
+            }
+            let fill = match row.kind {
+                RowKind::Named => palette.accent,
+                RowKind::Other => palette.other,
+                RowKind::Unknown => palette.unknown,
+            };
+            paint(cr, fill, 1.0);
+            rounded_rect(cr, x, y, w, h, palette.bar_radius);
             let _ = cr.fill();
             if marked(row.quality) {
+                let _ = cr.save();
+                rounded_rect(cr, x, y, w, h, palette.bar_radius);
+                cr.clip();
                 hatch(cr, x, y, w, h, palette.background);
+                let _ = cr.restore();
             }
             if marked(row.quality) || row.kind == RowKind::Unknown {
                 paint(cr, palette.text, 0.9);
                 cr.set_line_width(1.0);
                 cr.set_dash(&[3.0, 2.0], 0.0);
-                cr.rectangle(x + 0.5, y + 0.5, (w - 1.0).max(0.5), (h - 1.0).max(0.5));
+                rounded_rect(
+                    cr,
+                    x + 0.5,
+                    y + 0.5,
+                    (w - 1.0).max(0.5),
+                    (h - 1.0).max(0.5),
+                    (palette.bar_radius - 0.5).max(0.0),
+                );
                 let _ = cr.stroke();
                 cr.set_dash(&[], 0.0);
             }
