@@ -2,8 +2,7 @@
 title: "Dashboard expansion tasks"
 date: 2026-10-05
 status: in-review
-stage: BUILT
-next: "Independent acceptance review, then owner-configured host checks"
+next: "Owner-configured host checks on target desktop"
 tags: [tasks, dashboard]
 ---
 
@@ -17,10 +16,10 @@ tags: [tasks, dashboard]
 - [x] Reuse native masonry and narrow card host, declare BreakpointBin minimum size, exercise private Sway scrolling and warning checks.
 - [x] Add synthetic deterministic fixtures, README and non-secret [example config](../../config.example.toml), research/plan/QA artifacts and remove obsolete AI-only claims.
 - [x] Format and full quality gate; directly inspect wide/narrow and scrolled PNGs.
-- [ ] Parent independent acceptance review and integration commit (nothing staged/committed by worker).
+- [x] Parent independent acceptance review and integration commit (`348af72`).
 - [ ] Owner enters chosen weather coordinates/units and checks `just dev` on the target desktop; no authenticated or user-location remote verification claimed.
 
-Evidence and remaining limits: [dashboard QA](../qa/dashboard.md). Scope/direction: [implementation plan](../plans/dashboard.md).
+Evidence and remaining limits: [dashboard QA](../qa/dashboard.md). As-built reference: [dashboard reference](../reference/dashboard/README.md).
 
 ## Compact redesign follow-up
 
@@ -33,7 +32,8 @@ Evidence and remaining limits: [dashboard QA](../qa/dashboard.md). Scope/directi
 - [x] Fail first on df Available mismatch; use f_bavail while preserving f_bfree-based Used and checked arithmetic/reserved semantics.
 - [x] Extend isolated visual harness with measurement budgets and nine deterministic states; inspect before/after PNGs directly; run format/full gate/visual checks.
 - [x] Update README/research/plan/QA; ignore generated screenshots/logs; leave all changes unstaged/uncommitted.
-- [ ] Parent independent acceptance review and commit; inspect hourly popover and final source/model/check states on target host.
+- [x] Parent independent acceptance review and integration commit (`348af72`).
+- [ ] Inspect hourly popover and final source/model/check states on target host.
 - [ ] Owner host large-font/scaling/accessibility/performance and real configured forecast checks.
 
 ## Themes follow-up — 2026-10-05
@@ -45,4 +45,5 @@ Evidence and remaining limits: [dashboard QA](../qa/dashboard.md). Scope/directi
 - [x] Validate optional config id; no implicit writes; preserve theme through local and report renders.
 - [x] Token safety/distinctness, original constants, config/cycle/series tests and compositor interaction assertions.
 - [x] Full gates; all 21 wide/narrow screenshots opened; exact default pixel comparison.
-- [ ] Independent acceptance review; host fonts/scaling/accessibility/real-source soak.
+- [x] Independent acceptance review and integration commit (`348af72`).
+- [ ] Host fonts/scaling/accessibility/real-source soak.

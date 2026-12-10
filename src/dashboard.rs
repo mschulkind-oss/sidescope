@@ -1,4 +1,5 @@
 //! Linux local telemetry. Histories are session-only, never spend estimates.
+// Architecture and invariants: docs/reference/dashboard/README.md
 use crate::{Card, CardMetric, CardState, CoreReading, Graph, MetricSeverity};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet, VecDeque};

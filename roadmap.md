@@ -10,13 +10,13 @@ vantage:
 
 # Roadmap
 
-The [dashboard expansion handoff](docs/plans/dashboard.md) is ready for independent integration review and [host verification](docs/qa/dashboard.md); broader product decisions remain in the linked design.
+The built-in native dashboard is documented in the [dashboard reference](docs/reference/dashboard/README.md) with remaining [host verification](docs/qa/dashboard.md); broader product decisions remain in the linked design.
 
 This is a routing table, not a feature catalog or a progress log. Details live in the linked documents. Order: settle the product experience and risky integration boundaries, then produce a build handoff, then implement the approved design. Remove completed work rather than recording history here.
 
 ## Dashboard integration
 
-1. [Independent review and host QA](docs/plans/dashboard.md) — review the expanded native dashboard before accepting the integration; see [actual observations and unverified limits](docs/qa/dashboard.md).
+1. [Verify the native dashboard on the host](docs/tasks/dashboard.md) — the shipped [built-in dashboard](docs/reference/dashboard/README.md) (AI quotas/balances, Linux telemetry, Open-Meteo weather/air, 21 curated themes, and Screen-fit density) is verified on synthetic fixtures and private headless Sway only; live accounts, owner-location weather, host fonts/scaling, accessibility, and prolonged soaks remain in the [QA record](docs/qa/dashboard.md#not-established--configuration-required).
 2. [Configurable multi-mount Disk meters](docs/design/disk-meters.md) — extend the built-in Disk card with configurable mountpoints and usage meter bars while keeping `/` as the zero-config default.
 
 ## Command-driven charts

@@ -1,4 +1,5 @@
 //! Shared plot geometry; drawing and tests must use the same coordinates.
+// Architecture and invariants: docs/reference/dashboard/README.md
 
 /// 120 fixed two-second slots. Warm-up leaves unused space on the left.
 pub fn history_x(index: usize, len: usize, width: f64) -> f64 {

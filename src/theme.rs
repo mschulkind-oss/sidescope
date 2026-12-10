@@ -1,4 +1,5 @@
 //! Curated, closed theme registry. Configuration selects an id, never CSS.
+// Architecture and invariants: docs/reference/dashboard/README.md
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color(pub f64, pub f64, pub f64, pub f64);
 impl Color {

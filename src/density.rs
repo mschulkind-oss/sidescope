@@ -1,4 +1,5 @@
 //! Opt-in density and measured, bounded screen-fit planning. Never hides overflow.
+// Architecture and invariants: docs/reference/dashboard/README.md
 use serde::Deserialize;
 
 #[derive(Debug, Default, Clone, Copy, Deserialize, PartialEq, Eq)]

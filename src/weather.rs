@@ -1,5 +1,6 @@
 //! Explicit-location, non-commercial Open-Meteo adapters. Air quality is modeled,
 //! not PurpleAir or a nearby sensor; credentials are never requested or stored.
+// Architecture and invariants: docs/reference/dashboard/README.md
 use crate::{
     Card,
     dashboard::{card, metric, unavailable},
