@@ -2,7 +2,8 @@ use adw::prelude::*;
 use glib::translate::{ToGlibPtr, ToGlibPtrMut};
 use gtk::glib;
 use sidescope::{
-    AppConfig, Card, CardMetric, CardState, ClockStyle, CpuCores, Graph, Pace, chart_mapping,
+    AppConfig, Card, CardMetric, CardState, ClockStyle, CpuCores, Graph, MetricSeverity, Pace,
+    chart_mapping,
     chart_runtime::ChartRuntime,
     cli::{Command, LaunchMode, find_in_path, help_text, parse_args, run_doctor},
     config_path,
@@ -3195,8 +3196,17 @@ fn shows_metric_detail(card_id: &str, screen_fit: bool, detail: &str) -> bool {
         return false;
     }
     let no_swap = detail == "No swap configured";
+    let headroom_alert =
+        detail.starts_with("LOW HEADROOM") || detail.starts_with("CRITICAL HEADROOM");
     let telemetry = matches!(card_id, "ram" | "network" | "disk");
-    no_swap || (!telemetry && !screen_fit)
+    no_swap || headroom_alert || (!telemetry && !screen_fit)
+}
+
+fn severity_class(severity: MetricSeverity) -> &'static str {
+    match severity {
+        MetricSeverity::Warning => "severity-warning",
+        MetricSeverity::Critical => "severity-critical",
+    }
 }
 
 /// The marks a quota row draws. Elapsed time is measured from the reset window
@@ -3274,6 +3284,12 @@ fn card_view(
     }
     if index == 0 {
         box_.add_css_class("featured");
+    }
+    if let Some(severity) = card.metrics.iter().filter_map(|m| m.severity).max() {
+        box_.add_css_class(match severity {
+            MetricSeverity::Warning => "card-warning",
+            MetricSeverity::Critical => "card-critical",
+        });
     }
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     // The header row carries the title, status and Info button; the density
@@ -3379,6 +3395,9 @@ fn card_view(
                 let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
                 line.append(&text(&metric.label, "metric-label"));
                 let value = text(&metric.value, "metric-value");
+                if let Some(severity) = metric.severity {
+                    value.add_css_class(severity_class(severity));
+                }
                 value.set_hexpand(true);
                 value.set_halign(gtk::Align::End);
                 line.append(&value);
@@ -3387,6 +3406,9 @@ fn card_view(
                     let bar = gtk::ProgressBar::new();
                     bar.set_fraction(percent as f64 / 100.0);
                     bar.add_css_class("meter");
+                    if let Some(severity) = metric.severity {
+                        bar.add_css_class(severity_class(severity));
+                    }
                     if let Some(elapsed) = marks.tick {
                         // A marked bar is taller so the tick reads as a mark. The
                         // tick itself is the time position; only a current
@@ -3470,7 +3492,11 @@ fn card_view(
                 if !detail.is_empty() {
                     row.set_tooltip_text(Some(&detail));
                     if shows_metric_detail(&card.id, screen_fit(), &detail) {
-                        row.append(&text(&detail, "metric-detail"));
+                        let detail_label = text(&detail, "metric-detail");
+                        if let Some(severity) = metric.severity {
+                            detail_label.add_css_class(severity_class(severity));
+                        }
+                        row.append(&detail_label);
                     }
                 }
                 box_.append(&row);

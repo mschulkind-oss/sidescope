@@ -15,6 +15,8 @@ window { background: #101720; color: #eaf0ec; font-family: "Sans"; }
 .section-count { color: #a1b9bb; font-size: 12px; }
 .usage-card { background: #1b2931; border: 1px solid #344b50; border-radius: 11px; padding: 10px; }
 .usage-card.featured { background: #21382f; border-color: #577e68; }
+.usage-card.card-warning { border-color: #e6a06c; }
+.usage-card.card-critical { border-color: #f27d72; }
 .card-kicker { color: #a4d5b7; }
 .state { color: #91ceab; font-size: 12px; letter-spacing: 0.3px; }
 .state.muted { color: #e4af7c; }
@@ -33,6 +35,10 @@ progressbar.meter.time-marked trough { min-height: 10px; border-radius: 5px; }
 progressbar.meter.pace-over progress { background: #e6a06c; }
 progressbar.meter.pace-under progress { background: #86d1a3; }
 progressbar.meter.pace-even progress { background: #9ac9cf; }
+progressbar.meter.severity-warning progress { background: #e6a06c; }
+progressbar.meter.severity-critical progress { background: #f27d72; }
+.metric-value.severity-warning, .metric-detail.severity-warning { color: #f0b687; }
+.metric-value.severity-critical, .metric-detail.severity-critical { color: #ff958a; }
 .pace-label, .pace-time { font-size: 12px; font-weight: 700; }
 .pace-label.pace-over { color: #f0b687; }
 .pace-label.pace-under { color: #a4e8b5; }

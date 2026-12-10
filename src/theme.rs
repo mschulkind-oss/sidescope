@@ -666,6 +666,14 @@ pub fn css(theme: &Theme) -> String {
         return base.into();
     }
     let c = |v: Color| v.css();
+    let critical =
+        if theme.background.0 * 0.2126 + theme.background.1 * 0.7152 + theme.background.2 * 0.0722
+            > 0.45
+        {
+            hex(0xc93b32)
+        } else {
+            hex(0xf27d72)
+        };
     format!(
         r#"{base}
 window {{ background: {bg}; color: {body}; font-family: "{font}"; }}
@@ -678,18 +686,22 @@ window {{ background: {bg}; color: {body}; font-family: "{font}"; }}
 .card-title {{ font-size: {title_size}px; }}
 .usage-card {{ background: {card}; border: {border_width}px solid {border}; border-radius: {radius}px; padding: {padding}px; box-shadow: {shadow}; }}
 .usage-card.featured {{ background: {featured}; border-color: {provider}; }}
+.usage-card.card-warning {{ border-color: {warning}; }}
+.usage-card.card-critical {{ border-color: {critical}; }}
 .provider-card .card-kicker {{ color: {provider}; }}
 .local-card .card-kicker {{ color: {local}; }}
 .remote-card .card-kicker {{ color: {remote}; }}
 .card-subtitle, .metric-detail, .source-note, .axis-label, .footnote, .empty-state {{ color: {muted}; }}
 .metric-label, .metric-value, .core-label, .day-label, .day-temperature, .hourly-details {{ color: {body}; }}
 .state, .pace-label.pace-under {{ color: {good}; }}
-.state.muted, .pace-label.pace-over {{ color: {warning}; }}
+.state.muted, .pace-label.pace-over, .metric-value.severity-warning, .metric-detail.severity-warning {{ color: {warning}; }}
+.metric-value.severity-critical, .metric-detail.severity-critical {{ color: {critical}; }}
 .pace-label.pace-even, .pace-time {{ color: {neutral}; }}
 .weather-temperature {{ color: {temperature}; }}
 progressbar.meter trough {{ background: {border}; }}
 progressbar.meter progress, progressbar.meter.pace-under progress {{ background: {good}; }}
-progressbar.meter.pace-over progress {{ background: {warning}; }}
+progressbar.meter.pace-over progress, progressbar.meter.severity-warning progress {{ background: {warning}; }}
+progressbar.meter.severity-critical progress {{ background: {critical}; }}
 progressbar.meter.pace-even progress {{ background: {neutral}; }}
 .refresh-button, .forecast-detail button, .theme-selector button, .shortcut-close {{ background: {header}; color: {body}; }}
 .refresh-button:hover, .theme-selector button:hover, .shortcut-close:hover {{ background: {focus}; }}
@@ -725,6 +737,7 @@ progressbar.meter.pace-even progress {{ background: {neutral}; }}
         local = c(theme.local),
         remote = c(theme.remote),
         warning = c(theme.warning),
+        critical = c(critical),
         neutral = c(theme.neutral),
         temperature = c(theme.temperature)
     )

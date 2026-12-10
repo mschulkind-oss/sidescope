@@ -358,6 +358,13 @@ pub struct Pace {
     pub delta: i16,
 }
 
+/// Optional visual urgency for a metric reading (e.g. low disk headroom).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MetricSeverity {
+    Warning,
+    Critical,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardMetric {
     pub label: String,
@@ -373,6 +380,8 @@ pub struct CardMetric {
     /// Signed point difference between usage and elapsed time, for a current
     /// reading only. A stale or failed source must not acquire a verdict.
     pub pace: Option<Pace>,
+    /// Optional low-headroom / alert severity for styling the meter and card.
+    pub severity: Option<MetricSeverity>,
 }
 
 /// Integer samples keep graph presentation deterministic and bounded.
@@ -449,6 +458,7 @@ fn spend_metrics(entry: &UsageEntry) -> Vec<CardMetric> {
                 fraction: None,
                 elapsed_pct: None,
                 pace: None,
+                severity: None,
             }),
             _ => None,
         })
@@ -478,6 +488,7 @@ fn balance_metrics(entry: &UsageEntry) -> Vec<CardMetric> {
             fraction: None,
             elapsed_pct: None,
             pace: None,
+            severity: None,
         })
         .collect()
 }
@@ -566,6 +577,7 @@ fn openrouter_key_spend(entry: &UsageEntry) -> Option<CardMetric> {
         fraction: None,
         elapsed_pct: None,
         pace: None,
+        severity: None,
     })
 }
 
@@ -593,6 +605,7 @@ fn openrouter_key_limit(entry: &UsageEntry) -> Option<CardMetric> {
         fraction: None,
         elapsed_pct: None,
         pace: None,
+        severity: None,
     })
 }
 
@@ -1022,6 +1035,7 @@ fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<V
                                 fraction,
                                 elapsed_pct,
                                 pace,
+                                severity: None,
                             }
                         })
                         .collect()

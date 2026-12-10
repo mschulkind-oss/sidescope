@@ -1,5 +1,5 @@
 //! Linux local telemetry. Histories are session-only, never spend estimates.
-use crate::{Card, CardMetric, CardState, CoreReading, Graph};
+use crate::{Card, CardMetric, CardState, CoreReading, Graph, MetricSeverity};
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Instant;
 
@@ -177,13 +177,61 @@ pub fn network_rate(
     })
 }
 
+const GIB: u64 = 1_073_741_824;
+const DISK_WARN_PCT: u16 = 80;
+const DISK_CRIT_PCT: u16 = 90;
+const DISK_WARN_FREE_BYTES: u64 = 500 * GIB;
+const DISK_CRIT_FREE_BYTES: u64 = 300 * GIB;
+
+/// Root filesystem space in bytes: `used` matches `df` Used, `available`
+/// matches `df` Available (excluding root-reserved blocks), `total` is total
+/// filesystem capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskStats {
+    pub used: u64,
+    pub available: u64,
+    pub total: u64,
+}
+
+impl DiskStats {
+    /// User-visible occupancy percentage matching `df` (`used / (used + available)`).
+    pub fn used_pct(self) -> u16 {
+        let usable = u128::from(self.used) + u128::from(self.available);
+        (u128::from(self.used) * 100)
+            .checked_div(usable)
+            .map_or(0, |pct| pct.min(100) as u16)
+    }
+}
+
+/// Low-headroom severity for a root filesystem.
+///
+/// Percentage thresholds apply to every filesystem (`>= 80%` amber, `>= 90%`
+/// red). Absolute free-space thresholds (`< 500 GiB` amber, `< 300 GiB` red)
+/// apply when the volume is at least twice the threshold (`>= 1000 GiB` /
+/// `>= 600 GiB`) so large NVMe drives warn before hitting SLC-cache cliffs
+/// without falsely flagging smaller SSDs that still have plenty of free share.
+pub fn disk_headroom(stats: DiskStats) -> Option<MetricSeverity> {
+    let used_pct = stats.used_pct();
+    let crit_free =
+        stats.total >= DISK_CRIT_FREE_BYTES * 2 && stats.available < DISK_CRIT_FREE_BYTES;
+    if used_pct >= DISK_CRIT_PCT || crit_free {
+        return Some(MetricSeverity::Critical);
+    }
+    let warn_free =
+        stats.total >= DISK_WARN_FREE_BYTES * 2 && stats.available < DISK_WARN_FREE_BYTES;
+    if used_pct >= DISK_WARN_PCT || warn_free {
+        return Some(MetricSeverity::Warning);
+    }
+    None
+}
+
 /// Used matches df; available excludes blocks reserved from ordinary users.
-pub fn disk_usage(
+pub fn disk_stats(
     blocks: u64,
     free: u64,
     available: u64,
     block_size: u64,
-) -> Result<(u64, u64), String> {
+) -> Result<DiskStats, String> {
     if available > free || block_size == 0 {
         return Err("Invalid available disk counters".into());
     }
@@ -194,10 +242,28 @@ pub fn disk_usage(
     let available = available
         .checked_mul(block_size)
         .ok_or("Disk counter overflow")?;
-    Ok((used, available))
+    let total = blocks
+        .checked_mul(block_size)
+        .ok_or("Disk counter overflow")?;
+    Ok(DiskStats {
+        used,
+        available,
+        total,
+    })
 }
 
-fn root_disk() -> Result<(u64, u64), String> {
+/// Used matches df; available excludes blocks reserved from ordinary users.
+pub fn disk_usage(
+    blocks: u64,
+    free: u64,
+    available: u64,
+    block_size: u64,
+) -> Result<(u64, u64), String> {
+    let stats = disk_stats(blocks, free, available, block_size)?;
+    Ok((stats.used, stats.available))
+}
+
+fn root_disk() -> Result<DiskStats, String> {
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // The constant is NUL-terminated, statvfs initializes the struct on success.
     let result = unsafe { libc::statvfs(c"/".as_ptr(), stat.as_mut_ptr()) };
@@ -205,7 +271,40 @@ fn root_disk() -> Result<(u64, u64), String> {
         return Err("Root filesystem statistics unavailable".into());
     }
     let stat = unsafe { stat.assume_init() };
-    disk_usage(stat.f_blocks, stat.f_bfree, stat.f_bavail, stat.f_frsize)
+    disk_stats(stat.f_blocks, stat.f_bfree, stat.f_bavail, stat.f_frsize)
+}
+
+pub fn disk_card(stats: DiskStats, subtitle: &str) -> Card {
+    let pct = stats.used_pct();
+    let severity = disk_headroom(stats);
+    let used_detail = match severity {
+        Some(MetricSeverity::Critical) => {
+            format!("CRITICAL HEADROOM · {} free", bytes(stats.available))
+        }
+        Some(MetricSeverity::Warning) => {
+            format!("LOW HEADROOM · {} free", bytes(stats.available))
+        }
+        None => String::new(),
+    };
+    let used_metric = CardMetric {
+        label: "Used / total".into(),
+        value: format!("{} / {} ({pct}%)", bytes(stats.used), bytes(stats.total)),
+        detail: used_detail,
+        fraction: Some(pct),
+        elapsed_pct: None,
+        pace: None,
+        severity,
+    };
+    let free_metric = CardMetric {
+        label: "Free".into(),
+        value: bytes(stats.available),
+        detail: "Normal-user space (df Available); excludes reserved blocks".into(),
+        fraction: None,
+        elapsed_pct: None,
+        pace: None,
+        severity,
+    };
+    card("disk", "Disk", subtitle, vec![used_metric, free_metric])
 }
 
 pub fn bytes(value: u64) -> String {
@@ -230,6 +329,7 @@ pub fn metric(label: &str, value: String, detail: &str) -> CardMetric {
         fraction: None,
         elapsed_pct: None,
         pace: None,
+        severity: None,
     }
 }
 pub fn card(id: &str, title: &str, subtitle: &str, metrics: Vec<CardMetric>) -> Card {
@@ -330,21 +430,7 @@ impl Sampler {
             .and_then(|s| parse_network(&s))
             .inspect_err(|_| self.network = None)
             .and_then(|n| self.network_card(n, Instant::now()));
-        let disk = root_disk().map(|(used, free)| {
-            card(
-                "disk",
-                "Disk",
-                "Root filesystem /",
-                vec![
-                    metric("Used", bytes(used), ""),
-                    metric(
-                        "Available",
-                        bytes(free),
-                        "Normal-user space (df Available); excludes reserved blocks",
-                    ),
-                ],
-            )
-        });
+        let disk = root_disk().map(|stats| disk_card(stats, "Root filesystem /"));
         vec![
             self.retain("cpu", "CPU", cpu),
             self.retain("ram", "Memory", ram),
@@ -615,18 +701,13 @@ pub fn demo_cards() -> Vec<Card> {
         cpu,
         memory,
         net,
-        card(
-            "disk",
-            "Disk",
+        disk_card(
+            DiskStats {
+                used: 186 * GIB,
+                available: 280 * GIB,
+                total: 466 * GIB,
+            },
             "Synthetic root filesystem /",
-            vec![
-                metric("Used", "186.0 GiB".into(), ""),
-                metric(
-                    "Available",
-                    "280.0 GiB".into(),
-                    "Normal-user space (df Available); excludes reserved blocks",
-                ),
-            ],
         ),
         crate::sensors::demo_card(),
     ]
@@ -739,6 +820,89 @@ mod tests {
         assert!(disk_usage(u64::MAX, 0, 0, 2).is_err());
         assert!(disk_usage(u64::MAX, u64::MAX, u64::MAX, 2).is_err());
         assert!(disk_usage(100, 30, 20, 0).is_err());
+    }
+    #[test]
+    fn disk_headroom_flags_warning_and_critical_thresholds() {
+        // Healthy 4 TiB volume: 60% used, 1600 GiB free.
+        let healthy = DiskStats {
+            used: 2400 * GIB,
+            available: 1600 * GIB,
+            total: 4000 * GIB,
+        };
+        assert_eq!(healthy.used_pct(), 60);
+        assert_eq!(disk_headroom(healthy), None);
+
+        // Amber by percentage (>= 80%) even with > 500 GiB free.
+        let warn_pct = DiskStats {
+            used: 3200 * GIB,
+            available: 800 * GIB,
+            total: 4000 * GIB,
+        };
+        assert_eq!(warn_pct.used_pct(), 80);
+        assert_eq!(disk_headroom(warn_pct), Some(MetricSeverity::Warning));
+
+        // Amber by absolute free space (< 500 GiB) on a >= 1000 GiB volume.
+        let warn_free = DiskStats {
+            used: 700 * GIB,
+            available: 499 * GIB,
+            total: 1200 * GIB,
+        };
+        assert_eq!(warn_free.used_pct(), 58);
+        assert_eq!(disk_headroom(warn_free), Some(MetricSeverity::Warning));
+
+        // Red by percentage (>= 90%).
+        let crit_pct = DiskStats {
+            used: 3600 * GIB,
+            available: 400 * GIB,
+            total: 4000 * GIB,
+        };
+        assert_eq!(crit_pct.used_pct(), 90);
+        assert_eq!(disk_headroom(crit_pct), Some(MetricSeverity::Critical));
+
+        // Red by absolute free space (< 300 GiB) on a >= 600 GiB volume
+        // (e.g. matt-desktop 4 TB NVMe at 94% / 237 GiB free).
+        let crit_free = DiskStats {
+            used: 3500 * GIB,
+            available: 237 * GIB,
+            total: 3737 * GIB,
+        };
+        assert_eq!(disk_headroom(crit_free), Some(MetricSeverity::Critical));
+
+        // Smaller 466 GiB SSD at 40% used (280 GiB free) must not falsely alert.
+        let small_healthy = DiskStats {
+            used: 186 * GIB,
+            available: 280 * GIB,
+            total: 466 * GIB,
+        };
+        assert_eq!(small_healthy.used_pct(), 39);
+        assert_eq!(disk_headroom(small_healthy), None);
+
+        // Smaller 466 GiB SSD still alerts on percentage thresholds.
+        let small_warn = DiskStats {
+            used: 380 * GIB,
+            available: 86 * GIB,
+            total: 466 * GIB,
+        };
+        assert_eq!(disk_headroom(small_warn), Some(MetricSeverity::Warning));
+    }
+    #[test]
+    fn disk_card_formats_used_total_percent_bar_and_headroom_alert() {
+        let stats = DiskStats {
+            used: 3500 * GIB,
+            available: 237 * GIB,
+            total: 3737 * GIB,
+        };
+        let card = disk_card(stats, "Root filesystem /");
+        assert_eq!(card.id, "disk");
+        assert_eq!(card.metrics.len(), 2);
+        assert_eq!(card.metrics[0].label, "Used / total");
+        assert_eq!(card.metrics[0].value, "3500.0 GiB / 3737.0 GiB (93%)");
+        assert_eq!(card.metrics[0].fraction, Some(93));
+        assert_eq!(card.metrics[0].severity, Some(MetricSeverity::Critical));
+        assert!(card.metrics[0].detail.starts_with("CRITICAL HEADROOM"));
+        assert_eq!(card.metrics[1].label, "Free");
+        assert_eq!(card.metrics[1].value, "237.0 GiB");
+        assert_eq!(card.metrics[1].severity, Some(MetricSeverity::Critical));
     }
     #[test]
     #[cfg(target_os = "linux")]
