@@ -36,8 +36,8 @@ export XDG_RUNTIME_DIR="$RUNTIME"
 export XDG_CONFIG_HOME="$RUNTIME/config"
 if [[ "${SIDESCOPE_VISUAL_LIVE_STUB:-0}" == 1 ]]; then
   mkdir -p "$RUNTIME/bin"
-  printf '#!/bin/sh\nsleep 1\ncat "%s"\n' "$ROOT/tests/fixtures/usage.json" > "$RUNTIME/bin/ai-usagebar"
-  chmod +x "$RUNTIME/bin/ai-usagebar"
+  printf '#!/bin/sh\nsleep 1\ncat "%s"\n' "$ROOT/tests/fixtures/tokenbadger-quota.json" > "$RUNTIME/bin/tokenbadger"
+  chmod +x "$RUNTIME/bin/tokenbadger"
   export PATH="$RUNTIME/bin:$PATH"
 fi
 if [[ -n "${SIDESCOPE_VISUAL_CONFIG:-}" ]]; then

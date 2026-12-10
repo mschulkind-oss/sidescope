@@ -15,7 +15,7 @@ check_command() {
   else
     printf 'missing %-16s %s\n' "$name" "$purpose"
     missing=$((missing + 1))
-    if [[ "$name" != ai-usagebar ]]; then missing_build=$((missing_build + 1)); fi
+    if [[ "$name" != tokenbadger ]]; then missing_build=$((missing_build + 1)); fi
   fi
 }
 check_library() {
@@ -39,7 +39,7 @@ if [[ "$MODE" != --visual ]]; then
   check_library libadwaita-1 'libadwaita widgets'
 fi
 if [[ "$MODE" == --live ]]; then
-  check_command ai-usagebar 'provides usage --json; use just demo without it'
+  check_command tokenbadger 'provides quota export --json; use just demo without it'
 fi
 if [[ "$MODE" == --visual ]]; then
   echo 'Headless Wayland visual test:'
@@ -50,7 +50,7 @@ if [[ "$MODE" == --visual ]]; then
   check_command file 'capture format check'
 fi
 if [[ "$MODE" == all ]]; then
-  echo 'Optional for live data: ai-usagebar (required by just dev, not just demo).'
+  echo 'Optional for live data: tokenbadger (required by just dev, not just demo).'
   echo 'Optional for visual tests: just doctor-visual.'
 fi
 if (( missing > 0 )); then
@@ -61,7 +61,7 @@ if (( missing > 0 )); then
     echo 'For native libraries, install GTK4/libadwaita development packages and build tools. Examples: Debian/Ubuntu: libgtk-4-dev libadwaita-1-dev pkg-config build-essential; Fedora: gtk4-devel libadwaita-devel pkgconf-pkg-config gcc.' >&2
   fi
   if [[ "$MODE" == --live ]]; then
-    echo 'For live data, install/configure ai-usagebar or run just demo for sample cards.' >&2
+    echo 'For live data, install/configure tokenbadger or run just demo for sample cards.' >&2
   fi
   exit 1
 fi

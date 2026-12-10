@@ -203,7 +203,7 @@ fn redraw_tree(root: &gtk::Widget) {
         child = widget.next_sibling();
     }
 }
-// Provisional, conservative whole-report polling interval. ai-usagebar owns per-source caching.
+// Provisional, conservative whole-report polling interval. tokenbadger serves cached watcher state.
 const REFRESH_INTERVAL_SECS: u32 = 300;
 const PACE_TICK_WIDTH: f64 = 4.0;
 const PACE_TICK_OUTLINE_WIDTH: f64 = 7.0;
@@ -537,7 +537,7 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
     let check_status = text("WAITING FOR REPORT", "footer-right");
     if !demo {
         check_status.set_tooltip_text(Some(
-            "Report check time; ai-usagebar may return cached provider data.",
+            "Report check time; tokenbadger serves cached quota watcher state.",
         ));
         footer.append(&check_status);
     }
@@ -666,11 +666,11 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
             .unwrap_or_default(),
         providers: if demo {
             visible_cards(initial, config).expect("validated initial report")
-        } else if config.enabled.as_deref() != Some(&[]) && find_in_path("ai-usagebar").is_none() {
+        } else if config.enabled.as_deref() != Some(&[]) && find_in_path("tokenbadger").is_none() {
             vec![dashboard::unavailable(
                 "ai-usage",
                 "AI usage",
-                "Optional: install ai-usagebar for AI quota cards, or set enabled = [] in config.toml to hide.",
+                "Optional: install tokenbadger for AI quota cards, or set enabled = [] in config.toml to hide.",
             )]
         } else {
             vec![]
@@ -852,11 +852,11 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
                 render_dashboard(&wide_stack, &narrow_stack, &data.borrow(), false);
                 return;
             }
-            if find_in_path("ai-usagebar").is_none() {
+            if find_in_path("tokenbadger").is_none() {
                 data.borrow_mut().providers = vec![dashboard::unavailable(
                     "ai-usage",
                     "AI usage",
-                    "Optional: install ai-usagebar for AI quota cards, or run `sidescope --demo` for sample data.",
+                    "Optional: install tokenbadger for AI quota cards, or run `sidescope --demo` for sample data.",
                 )];
                 data.borrow_mut().error = None;
                 render_dashboard(&wide_stack, &narrow_stack, &data.borrow(), false);
@@ -867,7 +867,7 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 let result = process::output(
-                    std::process::Command::new("ai-usagebar").args(["usage", "--json"]),
+                    std::process::Command::new("tokenbadger").args(["quota", "export", "--json"]),
                     Duration::from_secs(45),
                 );
                 let _ = tx.send(result);
@@ -2758,7 +2758,7 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
             }
             if data.providers.is_empty() && shows_providers {
                 stack.append(&text(
-                    "No AI providers shown. Configure ai-usagebar / enabled provider IDs.",
+                    "No AI providers shown. Configure tokenbadger plans / enabled provider IDs.",
                     "footnote",
                 ));
             }

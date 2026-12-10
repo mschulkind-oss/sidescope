@@ -249,10 +249,10 @@ pub fn run_doctor() -> (String, bool) {
         );
     }
 
-    match find_in_path("ai-usagebar") {
-        Some(p) => lines.push(format!("  ok       ai-usagebar   {}", p.display())),
+    match find_in_path("tokenbadger") {
+        Some(p) => lines.push(format!("  ok       tokenbadger   {}", p.display())),
         None => lines.push(
-            "  warn     ai-usagebar   not on PATH (optional; needed for AI quota/balance cards)"
+            "  warn     tokenbadger   not on PATH (optional; needed for AI quota/balance cards)"
                 .into(),
         ),
     }

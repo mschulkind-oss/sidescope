@@ -3,7 +3,7 @@ title: "Sidescope User Guide"
 date: 2026-11-20
 status: accepted
 tags: [guide, configuration, widgets]
-summary: "How to install runtime dependencies, configure widgets, manage ai-usagebar credentials, and tile Sidescope on Wayland."
+summary: "How to install runtime dependencies, configure widgets, connect TokenBadger for AI usage, and tile Sidescope on Wayland."
 vantage:
   status-chip: true
 ---
@@ -41,7 +41,7 @@ Sidescope dynamically links GTK4 and libadwaita (except when run via the Nix fla
 | Group | Cards | Requirements |
 | --- | --- | --- |
 | **System telemetry** | CPU + per-logical-core graphs, Memory/Swap, Network throughput, Root Disk, Hardware Sensors (`hwmon` temps & fans) | Built-in (`/proc`, `/sys/class/hwmon`); zero config |
-| **AI usage** | OpenRouter, DeepSeek, Claude, Codex, z.ai, Antigravity (`Agy`), Muse Code | Optional: [`ai-usagebar`](https://github.com/akitaonrails/ai-usagebar) on `PATH` |
+| **AI usage** | Claude, Codex, OpenRouter, DeepSeek, Antigravity (`Agy`), Muse Code | Optional: `tokenbadger` on `PATH` |
 | **Weather & Air** | Current conditions, 12-hour & 5-day forecast, US AQI & PM2.5 | Optional: `curl` on `PATH` + explicit `[weather]` coordinates |
 | **Charts** | Time series, time bars and ranked bars from your own command's JSON | Optional: `[[chart_sources]]` and `[[chart_cards]]`; see [section 7](#7-charts-from-local-commands) |
 
@@ -61,13 +61,13 @@ Sidescope never writes to `config.toml` at runtime. Invalid keys or unknown valu
 
 ---
 
-## 4. Setting Up AI Usage (`ai-usagebar`) and Credentials
+## 4. Setting Up AI Usage (`tokenbadger`)
 
-Sidescope delegates all AI provider authentication and API polling to [`ai-usagebar`](https://github.com/akitaonrails/ai-usagebar) by running `ai-usagebar usage --json` as a subprocess every five minutes (or immediately when you press `R`).
+Sidescope reads AI quota and balance cards from `tokenbadger` by running `tokenbadger quota export --json` every five minutes (or immediately when you press `R`). Because `tokenbadger` serves cached watcher state, Sidescope itself needs no AI provider credentials at all.
 
-### Installing `ai-usagebar`
+### Installing `tokenbadger`
 
-Install [`ai-usagebar`](https://github.com/akitaonrails/ai-usagebar) following its README and make sure the `ai-usagebar` binary is on your `PATH`. You can verify Sidescope sees it with:
+Install `tokenbadger` and make sure the `tokenbadger` binary is on your `PATH`. You can verify Sidescope sees it with:
 
 ```bash
 sidescope doctor
@@ -75,13 +75,13 @@ sidescope doctor
 
 ### How credentials work
 
-- **Sidescope never reads, stores, or bundles API keys or OAuth tokens.**
-- `ai-usagebar` inherits your desktop launch environment unchanged and reads whatever provider credentials you have configured for `ai-usagebar` (or local agent auth files).
-- **`yolo-jail` setups:** If you run coding agents inside `yolo-jail`, Sidescope itself runs on your host Wayland desktop and calls your host `ai-usagebar`. Keep your provider credentials on the host for `ai-usagebar` (or share read-only via your `yolo-jail` credential setup) rather than copying keys into Sidescope.
+- **Sidescope needs no AI credentials.** It never reads, stores, or bundles API keys or OAuth tokens.
+- `tokenbadger`'s background quota service owns provider polling and credentials; `tokenbadger quota export --json` is a fast, read-only state dump.
+- **`yolo-jail` setups:** Keep provider credentials inside `tokenbadger`'s host service (`yolo host --credentials-only`) rather than exposing keys to Sidescope.
 
 ### Filtering or hiding AI cards
 
-By default, every provider `ai-usagebar` reports gets a card in the report's order. To narrow or reorder them, set `enabled` in `config.toml`:
+By default, every enabled plan `tokenbadger` exports gets a card in export order. To narrow or reorder them, set `enabled` in `config.toml` (using either canonical provider IDs like `anthropic` / `openai` / `muse` or TokenBadger plan IDs like `anthropic-claude`):
 
 ```toml
 enabled = ["openrouter", "deepseek", "openai", "anthropic", "antigravity", "muse"]

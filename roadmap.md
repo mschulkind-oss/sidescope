@@ -31,10 +31,9 @@ This is a routing table, not a feature catalog or a progress log. Details live i
 
 | # | Next agent action | Doc | Stops at |
 | --- | --- | --- | --- |
-| **1** | Switch the AI usage widget (`src/main.rs`, `src/lib.rs`, `src/cli.rs`, `docs/guide.md`) from `ai-usagebar usage --json` to `tokenbadger quota export --json` so Sidescope needs no AI credentials | [Guide](docs/guide.md) | `just check-ci` passes with TokenBadger v1 fixtures and owner confirms pure-TokenBadger vs fallback |
-| **2** | Draw complete-column visual directions with AI, weather, mail and error states; establish width, type, imagery and keyboard behavior | [Design](docs/design/sidebar.md#experience) | User reviews the product experience and rules [placement](docs/design/sidebar.md#OQ-SS2) and [email disclosure](docs/design/sidebar.md#OQ-SS3) |
-| **3** | Verify real provider availability and refresh/credential terms for OpenRouter, DeepSeek, Claude, Codex, z.ai, Agy and Muse Code, whose reported shape differs between ai-usagebar releases; recheck [weather/air terms](docs/research/dashboard.md) before distribution and investigate mail separately | [AI source research](docs/research/ai-usage-sources.md) · [design](docs/design/sidebar.md#architecture) | Record viable sources or explicitly revise unsupported promises |
-| **4** | After product design review, plan and implement remaining mail, settings and custom-data capabilities with tests | [Design](docs/design/sidebar.md) · [readiness checklist](docs/OPEN_SOURCE_CHECKLIST.md) | `just check-ci` passes, target Sway experience is verified, and owner reviews history before publication |
+| **1** | Draw complete-column visual directions with AI, weather, mail and error states; establish width, type, imagery and keyboard behavior | [Design](docs/design/sidebar.md#experience) | User reviews the product experience and rules [placement](docs/design/sidebar.md#OQ-SS2) and [email disclosure](docs/design/sidebar.md#OQ-SS3) |
+| **2** | Verify real provider availability and refresh/credential terms for OpenRouter, DeepSeek, Claude, Codex, z.ai, Agy and Muse Code; recheck [weather/air terms](docs/research/dashboard.md) before distribution and investigate mail separately | [AI source research](docs/research/ai-usage-sources.md) · [design](docs/design/sidebar.md#architecture) | Record viable sources or explicitly revise unsupported promises |
+| **3** | After product design review, plan and implement remaining mail, settings and custom-data capabilities with tests | [Design](docs/design/sidebar.md) · [readiness checklist](docs/OPEN_SOURCE_CHECKLIST.md) | `just check-ci` passes, target Sway experience is verified, and owner reviews history before publication |
 
 ## 💬 Needs you
 

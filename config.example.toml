@@ -1,7 +1,7 @@
 # Non-secret preferences. Copy to ~/.config/sidescope/config.toml.
 # Provider selection affects AI cards only; local/weather cards remain visible.
 # Omit enabled for automatic visibility of reported providers.
-# Agents come from ai-usagebar's report, in its order and under its names; this
+# Agents come from tokenbadger's quota export, in its order and under its names; this
 # list only narrows them. Any reported id is valid, and one the report omits stays
 # visible as unavailable.
 # enabled = ["openrouter", "deepseek", "openai", "anthropic", "antigravity", "muse"]

@@ -36,8 +36,8 @@ fi
 grep -q 'missing' "$TMP/doctor-output"
 if env -u YOLO_HOST_DIR -u IN_NIX_SHELL PATH="$TMP/empty" \
     "$BASH" scripts/doctor.sh --live > "$TMP/live-output" 2>&1; then
-  echo 'live doctor unexpectedly passed without ai-usagebar' >&2
+  echo 'live doctor unexpectedly passed without tokenbadger' >&2
   exit 1
 fi
-grep -q 'missing ai-usagebar' "$TMP/live-output"
+grep -q 'missing tokenbadger' "$TMP/live-output"
 printf 'native environment routing and dependency diagnostics: passed\n'

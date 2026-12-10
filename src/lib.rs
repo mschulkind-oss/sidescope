@@ -20,11 +20,212 @@ use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::Path;
 
-/// A local report from `ai-usagebar usage --json` (schema version 1).
+/// A local report from `tokenbadger quota export --json` (or legacy
+/// `ai-usagebar usage --json`), schema version 1.
 #[derive(Debug, Deserialize)]
 pub struct UsageReport {
     pub schema_version: u8,
     pub entries: Vec<UsageEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TokenBadgerExport {
+    schema_version: u8,
+    #[serde(default, deserialize_with = "null_as_empty_vec")]
+    plans: Vec<TokenBadgerPlan>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TokenBadgerPlan {
+    id: String,
+    #[serde(default)]
+    vendor: String,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    plan: Option<String>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    stale: bool,
+    #[serde(default)]
+    fetched_at: Option<String>,
+    #[serde(default, deserialize_with = "null_as_empty_vec")]
+    metrics: Vec<TokenBadgerMetric>,
+    #[serde(default, deserialize_with = "null_as_empty_vec")]
+    balances: Vec<TokenBadgerBalance>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TokenBadgerMetric {
+    label: String,
+    #[serde(default, deserialize_with = "deserialize_percent")]
+    percent: u16,
+    #[serde(default)]
+    value: String,
+    #[serde(default)]
+    reset_at: Option<String>,
+    #[serde(default)]
+    window_secs: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TokenBadgerBalance {
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    amount: Option<f64>,
+    #[serde(default)]
+    currency: String,
+    #[serde(default)]
+    formatted: String,
+}
+
+fn null_as_empty_vec<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn deserialize_percent<'de, D>(deserializer: D) -> Result<u16, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    match value {
+        serde_json::Value::Number(n) => {
+            if let Some(u) = n.as_u64() {
+                Ok(u.min(u64::from(u16::MAX)) as u16)
+            } else if let Some(f) = n.as_f64().filter(|f| f.is_finite() && *f >= 0.0) {
+                Ok(f.round().min(f64::from(u16::MAX)) as u16)
+            } else {
+                Err(serde::de::Error::custom("invalid percent"))
+            }
+        }
+        serde_json::Value::Null => Ok(0),
+        _ => Err(serde::de::Error::custom("invalid percent")),
+    }
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.and_then(|s| {
+        let trimmed = s.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
+}
+
+/// Maps TokenBadger plan/vendor identifiers to Sidescope's canonical provider
+/// IDs so existing `enabled` and `layout` configs (`anthropic`, `openai`,
+/// `muse`, `antigravity`, `openrouter`, `deepseek`) keep working unchanged.
+fn canonical_provider_id(id: &str, vendor: &str) -> String {
+    let raw = if !vendor.trim().is_empty() {
+        vendor.trim()
+    } else {
+        id.trim()
+    };
+    match raw {
+        "anthropic" | "anthropic-claude" => "anthropic".into(),
+        "openai" | "openai-codex" => "openai".into(),
+        "muse" | "metamuse" | "metamuse-coder" => "muse".into(),
+        other => other.to_owned(),
+    }
+}
+
+fn format_balance(balance: &TokenBadgerBalance) -> Option<String> {
+    let formatted = balance.formatted.trim();
+    if !formatted.is_empty() {
+        return Some(formatted.to_owned());
+    }
+    let amount = balance.amount.filter(|a| a.is_finite())?;
+    let currency = balance.currency.trim();
+    match currency.to_ascii_uppercase().as_str() {
+        "" | "USD" => Some(format!("${amount:.2}")),
+        "CNY" => Some(format!("¥{amount:.2}")),
+        "EUR" => Some(format!("€{amount:.2}")),
+        "GBP" => Some(format!("£{amount:.2}")),
+        other => Some(format!("{amount:.2} {other}")),
+    }
+}
+
+fn parse_usage_report(json: &str) -> Result<UsageReport, String> {
+    let raw: serde_json::Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    if raw.get("plans").is_some() {
+        let export: TokenBadgerExport =
+            serde_json::from_value(raw).map_err(|error| error.to_string())?;
+        let entries = export
+            .plans
+            .into_iter()
+            .filter(|plan| plan.enabled != Some(false))
+            .map(|plan| {
+                let id = canonical_provider_id(&plan.id, &plan.vendor);
+                let display_name = if plan.display_name.trim().is_empty() {
+                    plan.id.clone()
+                } else {
+                    plan.display_name
+                };
+                let status = if plan.status.eq_ignore_ascii_case("ok") {
+                    "ok".to_owned()
+                } else {
+                    "error".to_owned()
+                };
+                let metrics = plan
+                    .metrics
+                    .into_iter()
+                    .map(|m| {
+                        let value = if m.value.trim().is_empty() {
+                            format!("{}%", m.percent)
+                        } else {
+                            m.value
+                        };
+                        UsageMetric {
+                            label: m.label,
+                            percent: m.percent,
+                            value,
+                            detail: String::new(),
+                            headline: String::new(),
+                            reset_at: non_empty(m.reset_at),
+                            window_secs: m.window_secs.filter(|&secs| secs > 0),
+                        }
+                    })
+                    .collect();
+                let sections = plan
+                    .balances
+                    .into_iter()
+                    .filter_map(|b| {
+                        let value = format_balance(&b)?;
+                        let label = if b.label.trim().is_empty() {
+                            "Balance".to_owned()
+                        } else {
+                            b.label
+                        };
+                        Some(UsageSection::Text { label, value })
+                    })
+                    .collect();
+                UsageEntry {
+                    id,
+                    display_name,
+                    plan: non_empty(plan.plan),
+                    status,
+                    error: non_empty(plan.error),
+                    stale: plan.stale,
+                    fetched_at: non_empty(plan.fetched_at),
+                    metrics,
+                    sections,
+                }
+            })
+            .collect();
+        return Ok(UsageReport {
+            schema_version: export.schema_version,
+            entries,
+        });
+    }
+    serde_json::from_value(raw).map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -309,9 +510,10 @@ pub fn visible_cards_at(
     Ok(ids
         .iter()
         .map(|id| {
+            let target = canonical_provider_id(id, "");
             cards
                 .iter()
-                .find(|card| card.id == *id)
+                .find(|card| card.id == *id || card.id == target)
                 .cloned()
                 .unwrap_or_else(|| missing_card(id))
         })
@@ -885,7 +1087,7 @@ fn distinct_metric_labels(mut metrics: Vec<CardMetric>) -> Vec<CardMetric> {
 }
 
 fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<Vec<Card>, String> {
-    let report: UsageReport = serde_json::from_str(json).map_err(|error| error.to_string())?;
+    let report = parse_usage_report(json)?;
     if report.schema_version != 1 {
         return Err(format!(
             "unsupported usage schema {}",
@@ -1581,7 +1783,74 @@ mod tests {
                 .unwrap_err()
                 .contains("unsupported")
         );
+        assert!(
+            cards_from_json(r#"{"schema_version":2,"plans":[]}"#)
+                .unwrap_err()
+                .contains("unsupported")
+        );
         assert!(cards_from_json("not json").is_err());
+    }
+
+    #[test]
+    fn tokenbadger_v1_export_parses_metrics_balances_states_and_filters_disabled() {
+        let json = include_str!("../tests/fixtures/tokenbadger-quota.json");
+        let now = instant_unix("2026-12-07T21:00:00Z", 0).unwrap();
+        let cards = visible_cards_at(json, &AppConfig::default(), now).unwrap();
+        // Disabled antigravity plan is skipped; remaining 5 plans map to canonical IDs.
+        assert_eq!(
+            cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["anthropic", "openrouter", "deepseek", "muse", "openai"]
+        );
+
+        // Claude: float percent rounds cleanly, pace + elapsed_pct computed from reset_at + window_secs.
+        let claude = card(&cards, "anthropic");
+        assert_eq!(claude.eyebrow, "CLAUDE");
+        assert_eq!(claude.subtitle, "Max");
+        assert_eq!(claude.state, CardState::Ready);
+        assert_eq!(claude.metrics.len(), 2);
+        assert_eq!(claude.metrics[0].fraction, Some(22));
+        assert_eq!(claude.metrics[0].elapsed_pct, Some(40));
+        assert_eq!(claude.metrics[0].pace, Some(Pace { delta: -18 }));
+        assert_eq!(claude.metrics[1].fraction, Some(68));
+
+        // OpenRouter: balance formatted string renders as Current balance without a bar.
+        let openrouter = card(&cards, "openrouter");
+        assert_eq!(openrouter.state, CardState::Ready);
+        assert_eq!(openrouter.metrics.len(), 1);
+        assert_eq!(openrouter.metrics[0].label, "Current balance");
+        assert_eq!(openrouter.metrics[0].value, "$18.42");
+        assert_eq!(openrouter.metrics[0].fraction, None);
+
+        // DeepSeek: stale flag + null metrics + numeric balance fallback formatting.
+        let deepseek = card(&cards, "deepseek");
+        assert_eq!(deepseek.state, CardState::Stale);
+        assert_eq!(deepseek.metrics.len(), 1);
+        assert_eq!(deepseek.metrics[0].value, "$42.50");
+
+        // Muse Code: empty value falls back to "{percent}%", null balances ignored.
+        let muse = card(&cards, "muse");
+        assert_eq!(muse.eyebrow, "MUSE");
+        assert_eq!(muse.metrics.len(), 1);
+        assert_eq!(muse.metrics[0].value, "40%");
+        assert_eq!(muse.metrics[0].fraction, Some(40));
+
+        // Codex: status "unavailable" maps to CardState::Unavailable with error message.
+        let codex = card(&cards, "openai");
+        assert_eq!(codex.eyebrow, "CODEX");
+        assert_eq!(
+            codex.state,
+            CardState::Unavailable("missing credential".into())
+        );
+
+        // enabled matches both canonical IDs and TokenBadger plan IDs.
+        let by_plan_id =
+            parse_config("enabled = ['anthropic-claude', 'metamuse-coder', 'openai-codex']")
+                .unwrap();
+        let selected = visible_cards_at(json, &by_plan_id, now).unwrap();
+        assert_eq!(
+            selected.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["anthropic", "muse", "openai"]
+        );
     }
 }
 
