@@ -3,16 +3,14 @@ title: "A workspace dashboard built as a native Wayland application"
 date: 2026-12-10
 status: in-review
 stage: DESIGN
-next: "Rule OQ-SS2 (placement) and OQ-SS3 (email disclosure), then plan remaining mail and settings slices"
+next: "Plan remaining mail, optional opt-in layer-shell edge panel, and settings slices"
 tags: [design, wayland]
-summary: "Product architecture, experience contract, and remaining design rulings for the native Wayland dashboard."
+summary: "Product architecture, experience contract, and settled design rulings for the native Wayland dashboard."
 vantage:
   status-chip: true
 design-audit:
   content-sha256: "0335d93672654f7a61c40be2d411e4bfb03506b0ee8474247eae426dd0e3811a"
-  open-oqs:
-    - OQ-SS2
-    - OQ-SS3
+  open-oqs: []
 ---
 
 # A workspace dashboard built as a native Wayland application
@@ -29,7 +27,7 @@ design-audit:
 
 **Start at [Experience](#experience)** for the intended product, then [Architecture](#architecture) for how components divide responsibility.
 
-**Needs your ruling:** [OQ-SS2](#OQ-SS2), [OQ-SS3](#OQ-SS3).
+**Owner rulings:** [OQ-SS2](#OQ-SS2) (settled: B, explicitly opt-in), [OQ-SS3](#OQ-SS3) (settled: A).
 
 **Reads with:** [landscape research](../research/wayland-sidebar.md) (compositor and toolkit evidence), [widget ideas](../ideas/widgets.md) (candidate cards), [command-driven charts](../reference/command-charts/README.md) (shipped local-command chart reference), [roadmap](../../roadmap.md) (sequencing and handoff).
 
@@ -165,7 +163,7 @@ The [roadmap](../../roadmap.md) routes these items; the [prototype sketch](../pl
 
 ## Open Questions
 
-1. 💬 **OQ-SS2: Should Sidescope stay an ordinary tiled window or add layer-shell edge reservation?**
+1. **OQ-SS2: Should Sidescope stay an ordinary tiled window or add layer-shell edge reservation?**
 
    On Sway, an ordinary tiled window sits on one workspace beside the browser (640 px beside 1920 px) with optional `assign` and `border none` rules and needs no compositor IPC. A layer-shell surface reserves an edge across the whole output, defaults to no keyboard focus, and requires compositor-specific IPC to hide on other workspaces or fullscreen windows.
 
@@ -177,9 +175,9 @@ The [roadmap](../../roadmap.md) routes these items; the [prototype sketch](../pl
    _Leaning:_ A (Ordinary tiled Wayland window only) — fits a one-workspace browser column without compositor-specific IPC or edge-reservation drift.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > **B (Add optional layer-shell edge panel mode — explicitly opt-in only).** Stay an ordinary tiled Wayland window by default; layer-shell edge reservation is enabled only when explicitly opted in by the user.
 
-2. 💬 **OQ-SS3: How much email information should be visible at a glance?**
+2. **OQ-SS3: How much email information should be visible at a glance?**
 
    Sidescope sits in an always-visible desktop column beside the browser, where screenshots or passers-by can see the screen. An email card can show only the account label and unread count, or it can include sender and subject previews at the cost of higher privacy exposure and tighter column layout.
 
@@ -191,4 +189,4 @@ The [roadmap](../../roadmap.md) routes these items; the [prototype sketch](../pl
    _Leaning:_ A (Account label and unread count only) — preserves default privacy on an always-visible desktop column and keeps the card compact.
 
    **Answer:**
-   > _(empty — fill in when decided)_
+   > **A (Account label and unread count only).** Keeps message content off the always-visible column by default and keeps the card compact.
