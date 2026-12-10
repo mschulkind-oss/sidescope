@@ -1,0 +1,16 @@
+[trunk]
+branch = "main"
+
+[drain]
+lanes = 5
+
+[lanes]
+express = 2
+
+[sync]
+roadmaps = ["roadmap.md"]
+design_dirs = ["docs/design/"]
+
+[intake]
+dir = "docs/ideas"
+paths = ["docs/design/", "docs/plans/", "roadmap.md"]
