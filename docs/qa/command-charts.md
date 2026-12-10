@@ -2,7 +2,6 @@
 title: "Command-driven charts QA"
 date: 2026-11-20
 status: in-review
-stage: BUILT
 next: "Host-live verification with the real collector and a screen reader; investigate the unexplained first visual-suite failure"
 tags: [qa, charts]
 summary: "Gates, every red run and repair, review sequence, captures inspected, and what remains unverified for the command-driven charts; synthetic data only."
