@@ -201,8 +201,10 @@ metric = "cost"
 "#;
 
 fn report(clock_line: &str) -> Value {
+    static NEXT_ID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let scratch = Scratch::new(&format!(
-        "clock-{}",
+        "clock-{seq}-{}",
         clock_line.replace([' ', '"', '='], "")
     ));
     let data = scratch.write(
