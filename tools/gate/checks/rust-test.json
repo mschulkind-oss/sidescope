@@ -1,0 +1,9 @@
+{
+  "id": "rust-test",
+  "label": "Sidescope test suite",
+  "command": ["just", "test"],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 300000,
+  "reads": ["src/", "tests/", "examples/", "build.rs", "Cargo.toml", "Cargo.lock", "scripts/", "Justfile"]
+}

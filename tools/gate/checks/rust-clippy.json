@@ -1,0 +1,9 @@
+{
+  "id": "rust-clippy",
+  "label": "Rust clippy lint",
+  "command": ["./scripts/native-env.sh", "cargo", "clippy", "--all-targets", "--", "-D", "warnings"],
+  "scope": "tree",
+  "tier": "heavy",
+  "timeout_ms": 300000,
+  "reads": ["src/", "tests/", "examples/", "build.rs", "Cargo.toml", "Cargo.lock"]
+}

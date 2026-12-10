@@ -1,0 +1,9 @@
+{
+  "id": "rust-fmt",
+  "label": "Rust formatting check",
+  "command": ["./scripts/native-env.sh", "cargo", "fmt", "--check"],
+  "scope": "tree",
+  "tier": "fast",
+  "budget_ms": 4000,
+  "reads": ["src/", "tests/", "examples/", "build.rs", "Cargo.toml"]
+}
