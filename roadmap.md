@@ -31,9 +31,8 @@ This is a routing table, not a feature catalog or a progress log. Details live i
 
 | # | Next agent action | Doc | Stops at |
 | --- | --- | --- | --- |
-| **1** | Draw complete-column visual directions with AI, weather, mail and error states; establish width, type, imagery and keyboard behavior | [Design](docs/design/sidebar.md#experience) | User reviews the product experience and rules [placement](docs/design/sidebar.md#OQ-SS2) and [email disclosure](docs/design/sidebar.md#OQ-SS3) |
-| **2** | Verify real provider availability and refresh/credential terms for OpenRouter, DeepSeek, Claude, Codex, z.ai, Agy and Muse Code; recheck [weather/air terms](docs/research/dashboard.md) before distribution and investigate mail separately | [AI source research](docs/research/ai-usage-sources.md) · [design](docs/design/sidebar.md#architecture) | Record viable sources or explicitly revise unsupported promises |
-| **3** | After product design review, plan and implement remaining mail, settings and custom-data capabilities with tests | [Design](docs/design/sidebar.md) · [readiness checklist](docs/OPEN_SOURCE_CHECKLIST.md) | `just check-ci` passes, target Sway experience is verified, and owner reviews history before publication |
+| **1** | Verify real provider availability and refresh/credential terms for OpenRouter, DeepSeek, Claude, Codex, z.ai, Agy and Muse Code, whose reported shape differs between ai-usagebar releases; recheck [weather/air terms](docs/research/dashboard.md) before distribution and investigate mail separately | [AI source research](docs/research/ai-usage-sources.md) · [design](docs/design/sidebar.md#architecture) | Record viable sources or explicitly revise unsupported promises |
+| **2** | Plan and implement remaining email (account label and unread count only), optional opt-in layer-shell edge panel mode, and runtime card-order/settings slices with tests | [Design](docs/design/sidebar.md) · [decision ledger](docs/design/sidebar.md#decision-ledger) · [readiness checklist](docs/OPEN_SOURCE_CHECKLIST.md) | `just check-ci` passes, target Sway experience is verified, and owner reviews history before publication |
 
 ## 💬 Needs you
 
@@ -41,7 +40,7 @@ This is a routing table, not a feature catalog or a progress log. Details live i
 | --- | --- | --- |
 | [OQ-SS4: which name should the repository, crate and app ID ship under?](docs/NAME_CANDIDATES.md#OQ-SS4) | Settled | Renamed to **Sidescope** (`sidescope`, `org.mschulkind.Sidescope`) on 2026-11-18 |
 
-No immediate ruling blocks the design work. The two live questions in the [design](docs/design/sidebar.md#open-questions) become owner actions when the full-column directions have been presented. Recheck with `rg -n '💬.*OQ-' docs/` before moving them here.
+No open rulings remain in the [product design](docs/design/sidebar.md#decision-ledger); [OQ-SS2](docs/design/sidebar.md#decision-ledger) (optional opt-in layer-shell edge panel mode) and [OQ-SS3](docs/design/sidebar.md#decision-ledger) (account label and unread count only) are settled.
 
 ## 🔒 Waiting
 
@@ -54,7 +53,6 @@ No immediate ruling blocks the design work. The two live questions in the [desig
 | Candidate | Revisit when |
 | --- | --- |
 | Compiled third-party widget plugins | Revisit only if the [command-driven chart contract](docs/reference/command-charts/README.md) cannot serve a concrete source or interaction |
-| [Compositor-dependent edge panel](docs/research/wayland-sidebar.md#workspace-only-appearance-without-a-layer-surface) | The owner wants an output-wide panel or accepts workspace tracking; a one-workspace dashboard fits an undecorated tiled window better |
 
 ## What this file does not cover
 
