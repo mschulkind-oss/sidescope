@@ -13,10 +13,20 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT
-mkdir -p "$TMP/project/scripts" "$TMP/project/src" "$TMP/bin" "$TMP/target"
+mkdir -p "$TMP/project/scripts" "$TMP/project/src/sub" "$TMP/bin" "$TMP/target"
 cp "$ROOT/scripts/dev-watch.sh" "$TMP/project/scripts/dev-watch.sh"
 printf 'initial\n' > "$TMP/project/src/main.rs"
+for i in $(seq 1 20); do
+  printf 'mod m%s;\n' "$i" > "$TMP/project/src/sub/file_${i}.rs"
+done
 printf '[package]\n' > "$TMP/project/Cargo.toml"
+REAL_STAT=$(command -v stat)
+cat > "$TMP/bin/stat" <<MOCK
+#!/usr/bin/env bash
+printf 'stat %s\n' "\$#" >> "\$STAT_LOG"
+exec "$REAL_STAT" "\$@"
+MOCK
+chmod +x "$TMP/bin/stat"
 cat > "$TMP/bin/cargo" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -41,8 +51,10 @@ printf 'find %s\n' "$*" >> "$DEV_LOG"
 exit 1
 MOCK
 chmod +x "$TMP/bin/find"
-export CARGO_TARGET_DIR="$TMP/target" DEV_LOG="$TMP/events" DEV_FAIL_BUILD="$TMP/fail"
+export CARGO_TARGET_DIR="$TMP/target" DEV_LOG="$TMP/events" DEV_FAIL_BUILD="$TMP/fail" STAT_LOG="$TMP/stat.log"
 export PATH="$TMP/bin:$PATH"
+# Force polling fallback first even if the host has inotifywait installed.
+export SIDESCOPE_DEV_WATCH_POLL=1
 cd "$TMP/project"
 bash scripts/dev-watch.sh > "$TMP/output" 2>&1 & watch_pid=$!
 wait_for() {
@@ -83,4 +95,58 @@ wait "$watch_pid" 2>/dev/null || :
 watch_pid=
 wait_for '^stop ' 4
 [[ $(grep -c '^find ' "$DEV_LOG" 2>/dev/null || :) == 0 ]]
-printf 'debounced reload without find, failed-build retention and child cleanup: passed\n'
+# Polling fallback must batch all files into one stat call per poll tick (~1s),
+# never spawning stat once per file every 0.2s.
+stat_calls=$(wc -l < "$STAT_LOG")
+if (( stat_calls > 25 )); then
+  printf 'Polling fallback spawned stat %s times (expected <= 25)\n' "$stat_calls" >&2
+  exit 1
+fi
+printf 'polling fallback (batched stat: %s calls), debounced reload without find, failed-build retention and child cleanup: passed\n' "$stat_calls"
+
+# Verify event-driven inotifywait path: zero stat spawns, 1s debounce, clean exit.
+unset SIDESCOPE_DEV_WATCH_POLL
+: > "$DEV_LOG"
+: > "$STAT_LOG"
+EVENTS_FIFO="$TMP/inotify.fifo"
+mkfifo "$EVENTS_FIFO"
+cat > "$TMP/bin/inotifywait" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+# Keep reading lines from the test FIFO and echo them as inotifywait events.
+# Only emit from the recursive src watcher; the root watcher blocks until killed.
+is_src=0
+for arg in "$@"; do
+  if [[ "$arg" == "src" ]]; then is_src=1; fi
+done
+if (( is_src )); then
+  exec cat "$EVENTS_FIFO"
+else
+  exec sleep 60
+fi
+MOCK
+chmod +x "$TMP/bin/inotifywait"
+export EVENTS_FIFO
+# Hold the write end open so cat does not EOF between test writes.
+exec 3<>"$EVENTS_FIFO"
+bash scripts/dev-watch.sh > "$TMP/output-inotify" 2>&1 & watch_pid=$!
+wait_for '^start .* --live$' 1
+printf 'src/main.rs\n' >&3
+sleep 0.3
+printf 'src/main.rs\n' >&3
+sleep 0.4
+[[ $(grep -c '^build$' "$DEV_LOG") == 1 ]]
+wait_for '^build$' 2
+wait_for '^start .* --live$' 2
+[[ $(grep -c '^stop ' "$DEV_LOG") == 1 ]]
+kill "$watch_pid"
+wait "$watch_pid" 2>/dev/null || :
+watch_pid=
+exec 3>&-
+wait_for '^stop ' 2
+inotify_stat_calls=$(wc -l < "$STAT_LOG")
+if (( inotify_stat_calls != 0 )); then
+  printf 'inotifywait path spawned stat %s times (expected 0)\n' "$inotify_stat_calls" >&2
+  exit 1
+fi
+printf 'event-driven inotifywait path (0 stat calls, 1s debounce, clean exit): passed\n'
