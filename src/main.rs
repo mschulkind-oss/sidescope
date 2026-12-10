@@ -3570,6 +3570,15 @@ fn sensor_view(card: &Card) -> gtk::Box {
     body
 }
 
+fn inline_ratio_markup(value: &str) -> Option<String> {
+    let (used, total) = value.split_once(" / ")?;
+    Some(format!(
+        "{} <span size='small' weight='normal' alpha='72%'>/ {}</span>",
+        gtk::glib::markup_escape_text(used),
+        gtk::glib::markup_escape_text(total)
+    ))
+}
+
 fn inline_telemetry(card: &Card) -> gtk::Box {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 6);
     body.set_widget_name("telemetry-inline");
@@ -3594,8 +3603,14 @@ fn inline_telemetry(card: &Card) -> gtk::Box {
         } else {
             readings.append(&label);
         }
-        let value = text(&metric.value.replace(" / ", "\n/ "), "metric-value");
-        value.set_max_width_chars(11);
+        let value = if let Some(markup) = inline_ratio_markup(&metric.value) {
+            let label = text("", "metric-value");
+            label.set_markup(&markup);
+            label
+        } else {
+            text(&metric.value, "metric-value")
+        };
+        value.set_wrap(false);
         value.set_tooltip_text(Some(&metric.value));
         readings.append(&value);
         readings.set_tooltip_text(Some(&metric.detail));
@@ -3609,6 +3624,7 @@ fn inline_telemetry(card: &Card) -> gtk::Box {
                 graph_view(graph)
             };
             plot.set_hexpand(true);
+            plot.set_valign(gtk::Align::Center);
             row.append(&plot);
         } else if !metric.detail.is_empty() {
             row.append(&text(&metric.detail, "metric-detail"));
@@ -5009,5 +5025,19 @@ mod interaction_tests {
         let big = dashboard::demo_cpu_card(32, &[]);
         assert_eq!(big.cores.len(), 32);
         assert_eq!(cpu_heatmap::plot_height(32, 616), 17);
+    }
+
+    #[test]
+    fn inline_ratio_markup_keeps_used_and_total_on_one_line() {
+        let markup = inline_ratio_markup("38.4 GiB / 62.7 GiB").expect("ratio markup");
+        assert!(!markup.contains('\n'));
+        assert!(markup.starts_with("38.4 GiB <span "));
+        assert!(markup.contains("/ 62.7 GiB</span>"));
+
+        let escaped = inline_ratio_markup("1 < 2 / 3 & 4").expect("escaped markup");
+        assert!(escaped.contains("1 &lt; 2"));
+        assert!(escaped.contains("/ 3 &amp; 4</span>"));
+
+        assert_eq!(inline_ratio_markup("1.2 MiB/s"), None);
     }
 }
