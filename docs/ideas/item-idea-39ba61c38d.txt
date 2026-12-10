@@ -1,0 +1,9 @@
+# Built-in Disk card: configurable multi-mount meters (/, /forge, /data)
+
+External request from `sysadmin` (terrapin, 2026-12-10):
+- `src/dashboard.rs` currently hardcodes `root_disk()` (`statvfs("/")`) with plain Used/Available text rows and no progress-bar meters.
+- Terrapin has 3 distinct storage domains to watch at a glance: `/` (NVMe), `/forge` (SATA), `/data` (HDD).
+
+Requested feature:
+1. Support configurable mountpoints in `config.toml` for the built-in Disk dashboard card (e.g., `disks = [{ path = "/", label = "NVMe" }, { path = "/forge", label = "SATA" }, { path = "/data", label = "HDD" }]`, defaulting to `"/"`).
+2. Render a `progressbar.meter` (`fraction = used / non_root_total`) with `% used` and free space for each configured mount, matching the existing meter styling in `src/style.css` / `src/theme.rs`.

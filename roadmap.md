@@ -17,6 +17,7 @@ This is a routing table, not a feature catalog or a progress log. Details live i
 ## Dashboard integration
 
 1. [Independent review and host QA](docs/plans/dashboard.md) — review the expanded native dashboard before accepting the integration; see [actual observations and unverified limits](docs/qa/dashboard.md).
+2. [Configurable multi-mount Disk meters](docs/design/disk-meters.md) — extend the built-in Disk card with configurable mountpoints and usage meter bars while keeping `/` as the zero-config default.
 
 ## Command-driven charts
 
