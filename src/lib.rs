@@ -370,6 +370,8 @@ pub struct AppConfig {
     pub cpu: CpuConfig,
     /// Ordered section ids; absent keeps the legacy order.
     pub layout: Option<Vec<String>>,
+    /// Ordered card and family tokens; absent keeps the default order and visibility.
+    pub cards: Option<Vec<String>>,
 }
 
 /// Presentation options shared by every human-facing chart text.
@@ -464,12 +466,92 @@ pub fn parse_config_detailed(source: &str) -> Result<AppConfig, ConfigIssue> {
     if let Some(ids) = &config.layout {
         layout::parse_layout(ids)?;
     }
+    if let Some(tokens) = &config.cards {
+        validate_card_tokens(tokens).map_err(plain)?;
+    }
     chart::config::validate_chart_config_detailed(&config.chart_sources, &config.chart_cards)
         .map_err(|issue| ConfigIssue {
             message: issue.rendered().to_string(),
             key: Some(issue.key),
         })?;
     Ok(config)
+}
+
+const VALID_CARD_TOKENS: &[&str] = &[
+    "ai", "cpu", "ram", "network", "disk", "sensors", "weather", "air", "email", "charts",
+];
+
+fn validate_card_tokens(tokens: &[String]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for token in tokens {
+        if token.is_empty() || token.trim().is_empty() {
+            return Err("card entry must not be empty".to_string());
+        }
+        if !seen.insert(token.as_str()) {
+            return Err(format!("duplicate card entry: {token}"));
+        }
+        if let Some(provider_id) = token.strip_prefix("provider:") {
+            if provider_id.is_empty() || provider_id.trim() != provider_id {
+                return Err(format!("invalid provider card entry: {token}"));
+            }
+        } else if !VALID_CARD_TOKENS.contains(&token.as_str()) {
+            return Err(format!("unknown card entry: {token}"));
+        }
+    }
+    Ok(())
+}
+
+/// Orders and filters `providers`, `local`, and `remote` cards according to
+/// `AppConfig::cards`. `None` preserves the default order; `Some(&[])` yields
+/// no cards.
+pub fn order_and_filter_cards(
+    providers: &[Card],
+    local: &[Card],
+    remote: &[Card],
+    selection: Option<&[String]>,
+) -> Vec<Card> {
+    let Some(tokens) = selection else {
+        return providers
+            .iter()
+            .chain(local.iter())
+            .chain(remote.iter())
+            .cloned()
+            .collect();
+    };
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let explicit_providers: HashSet<&str> = tokens
+        .iter()
+        .filter_map(|token| token.strip_prefix("provider:"))
+        .collect();
+    let mut out = Vec::new();
+    for token in tokens {
+        if token == "charts" {
+            continue;
+        }
+        if token == "ai" {
+            for card in providers {
+                if !explicit_providers.contains(card.id.as_str()) {
+                    out.push(card.clone());
+                }
+            }
+        } else if let Some(provider_id) = token.strip_prefix("provider:") {
+            for card in providers {
+                if card.id == provider_id {
+                    out.push(card.clone());
+                }
+            }
+        } else if let Some(card) = local.iter().chain(remote.iter()).find(|c| c.id == *token) {
+            out.push(card.clone());
+        }
+    }
+    out
+}
+
+/// Whether the chart section is visible for the given `AppConfig::cards` selection.
+pub fn charts_visible(selection: Option<&[String]>) -> bool {
+    selection.is_none_or(|tokens| tokens.iter().any(|token| token == "charts"))
 }
 
 pub fn load_config_at(path: &Path) -> Result<AppConfig, String> {
@@ -1913,6 +1995,85 @@ disks = [
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn card_order_config_and_planner_filter_and_empty_state() {
+        assert!(parse_config("").unwrap().cards.is_none());
+        assert_eq!(parse_config("cards = []").unwrap().cards.unwrap().len(), 0);
+
+        let cfg = parse_config(
+            r#"cards = ["weather", "provider:openai", "cpu", "ai", "disk", "charts"]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.cards.as_deref(),
+            Some(
+                &[
+                    "weather".to_string(),
+                    "provider:openai".to_string(),
+                    "cpu".to_string(),
+                    "ai".to_string(),
+                    "disk".to_string(),
+                    "charts".to_string(),
+                ][..]
+            )
+        );
+
+        for bad in [
+            r#"cards = [""]"#,
+            r#"cards = ["cpu", "cpu"]"#,
+            r#"cards = ["cpu", "   "]"#,
+            r#"cards = ["bogus"]"#,
+            r#"cards = ["provider:"]"#,
+            r#"cards = ["provider:   "]"#,
+            r#"cards = ["provider: openai"]"#,
+            r#"cards = ["provider:openai "]"#,
+        ] {
+            assert!(parse_config(bad).is_err(), "expected error for {bad}");
+        }
+
+        let providers = vec![
+            dashboard::card("anthropic", "Claude", "", vec![]),
+            dashboard::card("openai", "Codex", "", vec![]),
+        ];
+        let local = vec![
+            dashboard::card("cpu", "CPU", "", vec![]),
+            dashboard::card("disk", "Disk", "", vec![]),
+        ];
+        let remote = vec![dashboard::card("weather", "Weather", "", vec![])];
+
+        let default_ids: Vec<_> = order_and_filter_cards(&providers, &local, &remote, None)
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(
+            default_ids,
+            vec!["anthropic", "openai", "cpu", "disk", "weather"]
+        );
+        assert!(charts_visible(None));
+
+        let custom_ids: Vec<_> =
+            order_and_filter_cards(&providers, &local, &remote, cfg.cards.as_deref())
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+        assert_eq!(
+            custom_ids,
+            vec!["weather", "openai", "cpu", "anthropic", "disk"]
+        );
+        assert!(charts_visible(cfg.cards.as_deref()));
+
+        let ai_first = ["ai".to_string(), "provider:openai".to_string()];
+        let ai_first_ids: Vec<_> =
+            order_and_filter_cards(&providers, &local, &remote, Some(&ai_first))
+                .into_iter()
+                .map(|c| c.id)
+                .collect();
+        assert_eq!(ai_first_ids, vec!["anthropic", "openai"]);
+
+        assert!(order_and_filter_cards(&providers, &local, &remote, Some(&[])).is_empty());
+        assert!(!charts_visible(Some(&[])));
     }
 }
 
