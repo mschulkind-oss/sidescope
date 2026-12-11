@@ -164,7 +164,7 @@ Ordinary tiled-window mode is the **default product**, not a placeholder for a p
 The product architecture and owner rulings are settled, and the seven AI platforms, layout dimensions, 21 curated themes, Screen-fit density, local telemetry/sensors, explicit-location weather/air, and the command-driven chart contract are built in the tree. What remains before the full product is built and ready to graduate:
 
 - **Live host & source verification:** real-account AI provider stability and refresh terms on the owner's machine, Open-Meteo non-commercial terms before distribution, and an email provider investigation.
-- **Remaining unbuilt slices:** email card design and implementation (account label and unread count only), optional opt-in layer-shell edge panel mode, runtime card-order/visibility management (and zero-card empty state), host-desktop resource measurements, and a host-font/screen-reader accessibility audit.
+- **Remaining unbuilt slices:** optional opt-in layer-shell edge panel mode, runtime card-order/visibility management (and zero-card empty state), host-desktop resource measurements, and a host-font/screen-reader accessibility audit. (The opt-in email glance card is **iceboxed / deferred** by owner decision as of 2026-12-11.)
 
 The [roadmap](../../roadmap.md) routes these items; the [prototype sketch](../plans/prototype.md) documents only the initial AI-only slice, while the [dashboard reference](../reference/dashboard/README.md) documents the graduated built-in dashboard and [screen-fit](../plans/screen-fit.md) and [sensors](../plans/sensors.md) record the subsequent built slices.
 
