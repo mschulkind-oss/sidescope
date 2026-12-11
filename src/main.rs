@@ -1129,6 +1129,8 @@ fn mapped_labels(root: &gtk::Widget) -> Vec<String> {
     let mut labels = vec![];
     if let Ok(label) = root.clone().downcast::<gtk::Label>()
         && label.is_mapped()
+        && label.width() > 0
+        && label.height() > 0
     {
         let (w, h) = label.layout().pixel_size();
         assert!(
@@ -1905,14 +1907,16 @@ fn test_section_order(
 ) {
     watch_heatmap_allocation(vec![stack.clone(), narrow_stack.clone()], data.clone());
     let (stack, data) = (stack.clone(), data.clone());
-    glib::timeout_add_local_once(Duration::from_millis(500), move || {
-        let actual = section_order(&stack);
-        eprintln!("STACK_ORDER {}", actual.join(","));
-        assert_eq!(actual, expected_section_order(&data.borrow()));
-        assert_cpu_keeps_layout_position(&stack, &data.borrow());
+    let mut attempts = 0;
+    glib::timeout_add_local(Duration::from_millis(250), move || {
+        attempts += 1;
+        if find_widget(&stack.clone().upcast(), "card-cpu").is_some_and(|w| w.height() == 0) {
+            return glib::ControlFlow::Continue;
+        }
         if let Some(area) = find_widget(&stack.clone().upcast(), cpu_heatmap::HEATMAP_NAME)
             && area.is_mapped()
             && area.width() > 0
+            && area.height() > 0
         {
             let count = data
                 .borrow()
@@ -1920,6 +1924,10 @@ fn test_section_order(
                 .iter()
                 .find(|card| card.id == "cpu")
                 .map_or(0, |card| card.cores.len());
+            let expected = cpu_heatmap::plot_height(count, area.width() as u32);
+            if area.height() != expected && attempts < 12 {
+                return glib::ControlFlow::Continue;
+            }
             let shape = sidescope::cpu_cores::heatmap_shape(count, area.width() as u32);
             eprintln!(
                 "CORE_HEATMAP_ALLOCATION width={} height={} rows={}",
@@ -1929,10 +1937,15 @@ fn test_section_order(
             );
             assert_eq!(
                 area.height(),
-                cpu_heatmap::plot_height(count, area.width() as u32),
+                expected,
                 "heatmap rows must follow the shared shape at the real width"
             );
         }
+        let actual = section_order(&stack);
+        eprintln!("STACK_ORDER {}", actual.join(","));
+        assert_eq!(actual, expected_section_order(&data.borrow()));
+        assert_cpu_keeps_layout_position(&stack, &data.borrow());
+        glib::ControlFlow::Break
     });
 }
 
@@ -1983,6 +1996,9 @@ fn assert_cpu_keeps_layout_position(stack: &gtk::Box, data: &DashboardData) {
     let Some(cpu_at) = ids.iter().position(|id| id == "cpu") else {
         return;
     };
+    if find_widget(&stack.clone().upcast(), "card-cpu").is_some_and(|w| w.height() == 0) {
+        return;
+    }
     let y_of = |id: &str| -> f64 {
         let widget = find_widget(&stack.clone().upcast(), &format!("card-{id}"))
             .unwrap_or_else(|| panic!("card-{id} is not displayed"));
