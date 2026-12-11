@@ -14,3 +14,6 @@ design_dirs = ["docs/design/"]
 [intake]
 dir = "docs/ideas"
 paths = ["docs/design/", "docs/plans/", "roadmap.md"]
+
+[push]
+what = "after-land"
