@@ -5,14 +5,15 @@ use sidescope::{
     AppConfig, Card, CardMetric, CardState, ClockStyle, CpuCores, Graph, MetricSeverity, Pace,
     chart_mapping,
     chart_runtime::ChartRuntime,
+    charts_visible,
     cli::{Command, LaunchMode, find_in_path, help_text, parse_args, run_doctor},
     config_path,
     cpu_cores::{CoreView, core_view},
     dashboard,
     density::{self, Density},
     layout::{Arrangement, Section, arrange, parse_layout},
-    load_config_at, pace_context, pack_columns, plot, process, sensors, theme, visible_cards,
-    weather,
+    load_config_at, order_and_filter_cards, pace_context, pack_columns, plot, process, sensors,
+    theme, visible_cards, weather,
 };
 mod chart_host;
 mod cpu_heatmap;
@@ -657,6 +658,7 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
             .layout
             .as_deref()
             .map(|ids| parse_layout(ids).expect("layout validated at startup")),
+        card_order: config.cards.clone(),
         charts: chart_runtime
             .borrow()
             .as_ref()
@@ -1055,8 +1057,13 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
             // Wait for real geometry, but fail boundedly rather than skip checks.
             if find_widget(&stack.clone().upcast(), "weather-axis-0")
                 .is_some_and(|label| label.width() == 0)
+                || find_widget(&stack.clone().upcast(), "weather-condition")
+                    .is_some_and(|label| label.width() == 0)
             {
-                assert!(attempts < 15, "weather axis never received an allocation");
+                assert!(
+                    attempts < 15,
+                    "weather widgets never received an allocation"
+                );
                 return glib::ControlFlow::Continue;
             }
             if let Some(widget) = find_widget(&stack.clone().upcast(), "weather-condition") {
@@ -1160,7 +1167,7 @@ fn test_fit_geometry(
             adj.upper() as i32,
             adj.page_size() as i32,
         );
-        if last == Some(key) {
+        if adj.page_size() > 0.0 && adj.upper() > 0.0 && last == Some(key) {
             settled += 1;
         } else {
             last = Some(key);
@@ -1493,6 +1500,8 @@ struct DashboardData {
     cores: CpuCores,
     /// Parsed `layout`; `None` keeps the legacy order.
     layout: Option<Vec<Section>>,
+    /// Configured `cards` tokens; `None` keeps the default order and visibility.
+    card_order: Option<Vec<String>>,
     charts: Vec<ChartEntry>,
     providers: Vec<Card>,
     local: Vec<Card>,
@@ -1572,6 +1581,13 @@ fn visual_scenario(data: &mut DashboardData, scenario: &str) {
             }
         }
         "unconfigured" => data.remote = weather::unconfigured_cards(),
+        "empty-cards" => {
+            data.providers.clear();
+            data.local.clear();
+            data.remote.clear();
+            data.charts.clear();
+            data.card_order = Some(Vec::new());
+        }
         "clear" | "long-condition" | "fahrenheit" => {
             for f in data.remote.iter_mut().filter_map(|c| c.weather.as_mut()) {
                 let convert = |n: i32| n * 9 / 5 + 320;
@@ -2008,7 +2024,20 @@ fn test_details_across_local_updates(
     let (window, wide, narrow, data) = (window.clone(), wide.clone(), narrow.clone(), data.clone());
     // Resolve the control after initial responsive allocation, not from an
     // unrooted launch-size tree that the compositor is about to replace.
-    glib::timeout_add_local_once(Duration::from_millis(900), move || {
+    let mut settle_attempts = 0;
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        settle_attempts += 1;
+        let (vw, vh) = viewport(&wide, true);
+        let rendered_w = RENDER_CACHE
+            .with_borrow(|c| c.get(&(wide.as_ptr() as usize)).map(|p| p.key.2))
+            .unwrap_or(0);
+        if (window.width() != 636 || vw > 636 || vh < 1000 || rendered_w != vw)
+            && settle_attempts < 50
+        {
+            return glib::ControlFlow::Continue;
+        }
+        let (window, wide, narrow, data) =
+            (window.clone(), wide.clone(), narrow.clone(), data.clone());
         let menu_name = if std::env::var("SIDESCOPE_VISUAL_SCENARIO").as_deref() == Ok("fit-info") {
             "info-cpu"
         } else {
@@ -2096,6 +2125,7 @@ fn test_details_across_local_updates(
                 glib::ControlFlow::Continue
             }
         });
+        glib::ControlFlow::Break
     });
 }
 
@@ -2107,7 +2137,20 @@ fn test_report_error_transitions(
     data: &Rc<RefCell<DashboardData>>,
 ) {
     let (window, wide, narrow, data) = (window.clone(), wide.clone(), narrow.clone(), data.clone());
-    glib::timeout_add_local_once(Duration::from_millis(900), move || {
+    let mut settle_attempts = 0;
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        settle_attempts += 1;
+        let (vw, vh) = viewport(&wide, true);
+        let rendered_w = RENDER_CACHE
+            .with_borrow(|c| c.get(&(wide.as_ptr() as usize)).map(|p| p.key.2))
+            .unwrap_or(0);
+        if (window.width() != 636 || vw > 636 || vh < 1000 || rendered_w != vw)
+            && settle_attempts < 50
+        {
+            return glib::ControlFlow::Continue;
+        }
+        let (window, wide, narrow, data) =
+            (window.clone(), wide.clone(), narrow.clone(), data.clone());
         let name = if std::env::var("SIDESCOPE_VISUAL_SCENARIO").as_deref() == Ok("fit-report-info")
         {
             "info-openrouter"
@@ -2227,6 +2270,7 @@ fn test_report_error_transitions(
                 glib::ControlFlow::Continue
             }
         });
+        glib::ControlFlow::Break
     });
 }
 
@@ -2257,11 +2301,16 @@ fn test_theme_controls(css: &gtk::CssProvider, outer: &gtk::Box, selector: &gtk:
             .downcast::<gtk::MenuButton>()
             .unwrap();
         picker.popup();
-        glib::timeout_add_local_once(Duration::from_millis(150), move || {
+        let mut attempts = 0;
+        glib::timeout_add_local(Duration::from_millis(100), move || {
+            attempts += 1;
             let options = find_widget(&picker.popover().unwrap().upcast(), "theme-options")
                 .unwrap()
                 .downcast::<gtk::ScrolledWindow>()
                 .unwrap();
+            if options.vadjustment().page_size() <= 0.0 && attempts < 20 {
+                return glib::ControlFlow::Continue;
+            }
             assert!(
                 options.vadjustment().upper() > options.vadjustment().page_size(),
                 "all 21 choices must fit a scrollable picker"
@@ -2284,6 +2333,7 @@ fn test_theme_controls(css: &gtk::CssProvider, outer: &gtk::Box, selector: &gtk:
                 select_theme(0, &css, &outer, &selector);
                 eprintln!("THEME_PICKER selected=arcade popdown=true");
             }
+            glib::ControlFlow::Break
         });
     });
 }
@@ -2407,6 +2457,8 @@ struct RenderSnapshot {
     key: (usize, Density, i32, i32),
     cores: CpuCores,
     layout: Option<Vec<Section>>,
+    card_order: Option<Vec<String>>,
+    empty_dashboard: bool,
 }
 
 fn viewport(stack: &gtk::Box, wide: bool) -> (i32, i32) {
@@ -2671,24 +2723,33 @@ fn card_options(data: &DashboardData, cpu_width: i32, base: usize, total: usize)
 }
 
 impl DashboardData {
-    /// Whether `layout` leaves the chart section visible.
+    /// Whether `layout` and `card_order` leave the chart section visible.
     fn charts_shown(&self) -> bool {
-        self.layout
-            .as_ref()
-            .is_none_or(|layout| layout.contains(&Section::Charts))
+        charts_visible(self.card_order.as_deref())
+            && self
+                .layout
+                .as_ref()
+                .is_none_or(|layout| layout.contains(&Section::Charts))
+    }
+
+    /// Whether zero cards and zero visible chart cards are enabled.
+    fn is_empty_dashboard(&self) -> bool {
+        let groups = display_groups(self);
+        let displayed = groups[0].len() + groups[1].len();
+        let visible_charts = self.charts_shown() && !self.charts.is_empty();
+        displayed == 0 && !visible_charts
     }
 }
 
 /// The cards shown before and after the chart section, in display order.
 /// Hidden sections are absent here; their samplers still ran.
 fn display_groups(data: &DashboardData) -> [Vec<Card>; 2] {
-    let cards: Vec<_> = data
-        .providers
-        .iter()
-        .chain(&data.local)
-        .chain(&data.remote)
-        .cloned()
-        .collect();
+    let cards = order_and_filter_cards(
+        &data.providers,
+        &data.local,
+        &data.remote,
+        data.card_order.as_deref(),
+    );
     let Arrangement { before, after, .. } = arrange(&cards, data.layout.as_deref());
     let pick = |indices: &[usize]| -> Vec<Card> {
         indices.iter().map(|&index| cards[index].clone()).collect()
@@ -2696,10 +2757,54 @@ fn display_groups(data: &DashboardData) -> [Vec<Card>; 2] {
     [pick(&before), pick(&after)]
 }
 
+fn empty_dashboard_state() -> gtk::Box {
+    let container = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    container.set_widget_name("empty-dashboard-state");
+    container.add_css_class("usage-card");
+    container.add_css_class("empty-state");
+    container.set_focusable(true);
+    container.set_accessible_role(gtk::AccessibleRole::Status);
+    let title = text("No cards enabled", "card-title");
+    title.set_halign(gtk::Align::Start);
+    title.set_wrap(true);
+    title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    let cfg = config_path()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "~/.config/sidescope/config.toml".into());
+    let body = gtk::Label::new(Some(&format!(
+        "All dashboard cards are hidden (`cards = []` in {cfg}). Edit `cards` in config.toml or remove `cards = []` to restore the default cards, then restart Sidescope."
+    )));
+    body.add_css_class("card-note");
+    body.set_xalign(0.0);
+    body.set_wrap(true);
+    body.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    body.set_selectable(true);
+    let hint = gtk::Label::new(Some(
+        "Example: cards = [\"ai\", \"cpu\", \"ram\", \"network\", \"disk\", \"sensors\", \"weather\", \"air\", \"charts\"]",
+    ));
+    hint.add_css_class("footnote");
+    hint.set_xalign(0.0);
+    hint.set_wrap(true);
+    hint.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    hint.set_selectable(true);
+    container.update_property(&[gtk::accessible::Property::Label(
+        "No cards enabled. Edit cards in config.toml to show dashboard cards.",
+    )]);
+    container.append(&title);
+    container.append(&body);
+    container.append(&hint);
+    container
+}
+
 fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, demo: bool) {
     let groups = display_groups(data);
     let displayed = groups[0].len() + groups[1].len();
-    let shows_providers = data
+    let empty_dashboard = data.is_empty_dashboard();
+    let shows_providers = data.card_order.as_deref().is_none_or(|tokens| {
+        tokens
+            .iter()
+            .any(|token| token == "ai" || token.starts_with("provider:"))
+    }) && data
         .layout
         .as_ref()
         .is_none_or(|layout| layout.contains(&Section::Providers));
@@ -2720,6 +2825,8 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
             p.key == key
                 && p.cores == data.cores
                 && p.layout == data.layout
+                && p.card_order == data.card_order
+                && p.empty_dashboard == empty_dashboard
                 && (0..2).all(|group| {
                     p.groups[group]
                         .iter()
@@ -2763,7 +2870,7 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
                     stack.remove(&widget);
                 }
             }
-            if data.providers.is_empty() && shows_providers {
+            if data.providers.is_empty() && shows_providers && !empty_dashboard {
                 stack.append(&text(
                     "No AI providers shown. Configure tokenbadger plans / enabled provider IDs.",
                     "footnote",
@@ -2785,7 +2892,7 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
                 }
                 // An explicit layout keeps its order: the full-width CPU card
                 // ends one pack and starts the next instead of floating first.
-                let split = if data.layout.is_some() {
+                let split = if data.layout.is_some() || data.card_order.is_some() {
                     cards.iter().position(|c| c.id == "cpu")
                 } else {
                     None
@@ -2811,6 +2918,9 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
                 stack.append(&body);
                 base += cards.len();
             }
+            if empty_dashboard {
+                stack.append(&empty_dashboard_state());
+            }
         }
         reconcile_report_banner(stack, data.error.as_deref());
         sync_chart_section(stack, is_wide, data);
@@ -2822,6 +2932,8 @@ fn render_dashboard(wide: &gtk::Box, narrow: &gtk::Box, data: &DashboardData, de
                     key,
                     cores: data.cores,
                     layout: data.layout.clone(),
+                    card_order: data.card_order.clone(),
+                    empty_dashboard,
                 },
             );
         });
@@ -5039,5 +5151,24 @@ mod interaction_tests {
         assert!(escaped.contains("/ 3 &amp; 4</span>"));
 
         assert_eq!(inline_ratio_markup("1.2 MiB/s"), None);
+    }
+
+    #[test]
+    fn empty_card_order_triggers_empty_dashboard_predicate_and_hides_charts() {
+        let mut data = dashboard_with(None);
+        assert!(!data.is_empty_dashboard());
+        assert!(data.charts_shown());
+
+        data.card_order = Some(Vec::new());
+        assert!(!data.charts_shown());
+        assert!(data.is_empty_dashboard());
+        assert_eq!(group_ids(&data), [Vec::<String>::new(), Vec::new()]);
+
+        data.card_order = Some(vec!["charts".to_string()]);
+        assert!(data.charts_shown());
+        assert!(!data.is_empty_dashboard());
+
+        data.charts.clear();
+        assert!(data.is_empty_dashboard());
     }
 }

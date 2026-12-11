@@ -64,6 +64,10 @@ unset WAYLAND_DISPLAY SWAYSOCK
 sway_pid= browser_pid= app_pid= keyboard_pid=
 cleanup() {
   local status=$?
+  if (( status != 0 )) && [[ -n "${log:-}" && -f "${log:-}" ]]; then
+    echo "=== Last scenario log ($log) ===" >&2
+    tail -60 "$log" >&2
+  fi
   if (( status != 0 )) && [[ -f "$RUNTIME/app.log" ]]; then
     cp "$RUNTIME/app.log" "${CAPTURE%.png}-failed.log"
     tail -60 "$RUNTIME/app.log" >&2
@@ -146,14 +150,28 @@ assert_focus_transition() {
   }
   capture_focus_state unfocused
   swaymsg '[title="Sidescope"] focus' >/dev/null
-  sleep 0.5
+  for _ in {1..20}; do
+    sleep 0.1
+    if swaymsg -t get_tree | jq -e '[.. | objects | select(.name? == "Sidescope" and .focused? == true)] | length == 1' >/dev/null; then
+      capture_focus_state focused
+      if ! cmp -s "$RUNTIME/header-unfocused.ppm" "$RUNTIME/header-focused.ppm" \
+        && ! cmp -s "$RUNTIME/footer-unfocused.ppm" "$RUNTIME/footer-focused.ppm"; then
+        break
+      fi
+    fi
+  done
   if ! swaymsg -t get_tree | jq -e '[.. | objects | select(.name? == "Sidescope" and .focused? == true)] | length == 1' >/dev/null; then
     echo 'Sway did not focus Sidescope' >&2; exit 1
   fi
-  capture_focus_state focused
   swaymsg '[title="Browser placeholder"] focus' >/dev/null
-  sleep 0.5
-  capture_focus_state blurred
+  for _ in {1..20}; do
+    sleep 0.1
+    capture_focus_state blurred
+    if cmp -s "$RUNTIME/header-unfocused.ppm" "$RUNTIME/header-blurred.ppm" \
+      && cmp -s "$RUNTIME/footer-unfocused.ppm" "$RUNTIME/footer-blurred.ppm"; then
+      break
+    fi
+  done
   for point in header footer; do
     if cmp -s "$RUNTIME/$point-unfocused.ppm" "$RUNTIME/$point-focused.ppm"; then
       echo "${width}px $point did not change when Sway focused the stripe" >&2; tail -20 "$RUNTIME/app.log" >&2; exit 1
@@ -304,7 +322,7 @@ fi
 # Removing AI cards brings graphs into the first viewport for warm-up comparisons.
 mkdir -p "$XDG_CONFIG_HOME/sidescope"
 printf 'enabled = []\n' > "$XDG_CONFIG_HOME/sidescope/config.toml"
-for scenario in clear long-condition theme-picker theme-live live-details one two full rolling missing busy-cpu fahrenheit stale unconfigured high-cores strip-missing strip-fahrenheit strip-live-details; do
+for scenario in clear long-condition theme-picker theme-live live-details one two full rolling missing busy-cpu fahrenheit stale unconfigured empty-cards high-cores strip-missing strip-fahrenheit strip-live-details; do
   kill "$app_pid"; wait "$app_pid" || :; app_pid=
   swaymsg 'output HEADLESS-1 mode 2560x1440' >/dev/null
   log="$RUNTIME/scenario-$scenario.log"
@@ -346,41 +364,74 @@ for scenario in clear long-condition theme-picker theme-live live-details one tw
   fi
   if [[ "$scenario" == long-condition ]]; then
     swaymsg 'resize set width 512 px' >/dev/null
-    sleep 0.5
+    for _ in {1..40}; do
+      grep -Eq 'CONDITION_TIGHT ellipsized=(true|false) tooltip_complete=true' "$log" && break
+      sleep 0.1
+    done
     grep -Eq 'CONDITION_TIGHT ellipsized=(true|false) tooltip_complete=true' "$log"
     read -r tight_x tight_y tight_w tight_h < <(swaymsg -t get_tree | jq -r '.. | objects | select(.name? == "Sidescope") | [.rect.x,.rect.y,.rect.width,.rect.height] | @tsv' | head -1)
     grim -g "$tight_x,$tight_y ${tight_w}x${tight_h}" "$prefix-tight.png"
   fi
   if [[ "$scenario" == theme-picker ]]; then
-    sleep 0.4
+    for _ in {1..40}; do
+      grep -q 'THEME_CONTROLS previous_next=true selector_wheel=true scrollable_picker=true' "$log" && break
+      sleep 0.1
+    done
     grep -q 'THEME_CONTROLS previous_next=true selector_wheel=true scrollable_picker=true' "$log"
     grim -g "$x,$y ${width}x${height}" "$prefix-open.png"
     wtype -k Escape
   fi
   if [[ "$scenario" == theme-live ]]; then
-    sleep 6.5
+    for _ in {1..150}; do
+      if ! kill -0 "$app_pid" 2>/dev/null; then
+        cp "$log" "$prefix-geometry.log"
+        cat "$log" >&2
+        exit 1
+      fi
+      grep -q 'THEME_PICKER selected=arcade popdown=true' "$log" \
+        && grep -q 'THEME_LIVE_UPDATE tick=3 selected=blueprint local_and_report_preserved=true' "$log" \
+        && break
+      sleep 0.1
+    done
     grep -q 'THEME_PICKER selected=arcade popdown=true' "$log"
     grep -q 'THEME_LIVE_UPDATE tick=3 selected=blueprint local_and_report_preserved=true' "$log"
     grim -g "$x,$y ${width}x${height}" "$prefix-after-updates.png"
   fi
   if [[ "$scenario" == live-details || "$scenario" == strip-live-details ]]; then
-    sleep 6.5
+    for _ in {1..150}; do
+      if ! kill -0 "$app_pid" 2>/dev/null; then
+        cp "$log" "$prefix-geometry.log"
+        cat "$log" >&2
+        exit 1
+      fi
+      grep -q 'LIVE_DETAILS_UPDATE tick=3 visible=true focus_preserved=true' "$log" && break
+      sleep 0.1
+    done
     cp "$log" "$prefix-geometry.log"
-    if ! kill -0 "$app_pid" 2>/dev/null; then cat "$log" >&2; exit 1; fi
     grep -q 'LIVE_DETAILS_UPDATE tick=3 visible=true focus_preserved=true' "$log"
     grim -g "$x,$y ${width}x${height}" "$prefix-after-updates.png"
     wtype -k Escape
-    sleep 0.3
+    for _ in {1..40}; do
+      grep -q 'LIVE_DETAILS visible=false updates=3' "$log" && break
+      sleep 0.1
+    done
     wtype -k space
-    sleep 0.3
+    for _ in {1..40}; do
+      grep -q 'LIVE_DETAILS visible=true updates=3' "$log" && break
+      sleep 0.1
+    done
     grep -q 'LIVE_DETAILS visible=false updates=3' "$log"
     grep -q 'LIVE_DETAILS visible=true updates=3' "$log"
     grim -g "$x,$y ${width}x${height}" "$prefix-keyboard-reopened.png"
   fi
   if [[ "$scenario" == one ]]; then
     # Fixture gives Details focus; Tab/Shift-Tab exercise normal traversal.
+    sleep 0.5
     wtype -d 100 -k Tab -M shift -k Tab -m shift -k space
-    sleep 0.3
+    for _ in {1..40}; do
+      grep -q 'HOURLY_DETAILS visible=true' "$log" && break
+      sleep 0.1
+    done
     grep -q 'HOURLY_DETAILS visible=true' "$log"
     grim -g "$x,$y ${width}x${height}" "$prefix-hourly-details.png"
     wtype -k Escape
@@ -390,7 +441,7 @@ for scenario in clear long-condition theme-picker theme-live live-details one tw
     sleep 0.3
     grim -g "$x,$y ${width}x${height}" "$prefix-wide-bottom.png"
   fi
-  if [[ "$scenario" == clear || "$scenario" == long-condition || "$scenario" == stale || "$scenario" == missing || "$scenario" == fahrenheit || "$scenario" == high-cores || "$scenario" == strip-* ]]; then
+  if [[ "$scenario" == clear || "$scenario" == long-condition || "$scenario" == stale || "$scenario" == missing || "$scenario" == fahrenheit || "$scenario" == empty-cards || "$scenario" == high-cores || "$scenario" == strip-* ]]; then
     swaymsg 'output HEADLESS-1 mode 1280x900' >/dev/null
     swaymsg 'resize set width 378 px' >/dev/null
     sleep 0.4
@@ -455,10 +506,12 @@ for theme in original paper terminal blueprint editorial contrast retro cloud mi
   kill -0 "$app_pid"
 done
 # After a complete 21-choice cycle, the original is selected again. Reverse wraps.
+for _ in {1..20}; do grep -q '^THEME_SELECTED original$' "$log" && break; sleep 0.1; done
 grep -q '^THEME_SELECTED original$' "$log"
-wtype '['; sleep 0.15
+wtype '['
+for _ in {1..20}; do grep -q '^THEME_SELECTED arcade$' "$log" && break; sleep 0.1; done
 grep -q '^THEME_SELECTED arcade$' "$log"
-wtype ']'; sleep 0.15
+wtype ']'; sleep 0.25
 cmp "$RUNTIME/theme-config-before.toml" "$XDG_CONFIG_HOME/sidescope/config.toml"
 cp "$log" "${CAPTURE%.png}-themes-geometry.log"
 if grep -Ei 'panicked|CRITICAL|Gtk-WARNING|Adwaita-WARNING' "$log"; then cat "$log" >&2; exit 1; fi

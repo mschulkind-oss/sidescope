@@ -99,6 +99,8 @@ CONFIGURATION:
     density = \"screen-fit\"  \"screen-fit\" (default) or \"comfortable\"
     disks = [{{ path = \"/\", label = \"NVMe\" }}]
                             Optional mountpoints for the Disk card (omitted defaults to \"/\"; [] hides mounts)
+    cards = [\"ai\", \"cpu\", \"disk\", \"weather\", \"charts\"]
+                            Optional card order/visibility (provider:<id> for a specific AI card; [] shows empty state)
 
   [sensors]                 Optional hardware sensor override (defaults to labeled CPU/GPU/fans)
     channels = [
@@ -345,6 +347,8 @@ mod tests {
         assert!(help.contains("[sensors]"));
         assert!(help.contains("sidescope doctor"));
         for needle in [
+            "cards",
+            "provider:",
             "[[chart_sources]]",
             "[[chart_cards]]",
             "sidescope-chart-v1",
