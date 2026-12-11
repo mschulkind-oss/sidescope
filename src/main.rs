@@ -3505,7 +3505,16 @@ fn card_view(
             box_.append(&text("No metrics reported", "unavailable"))
         }
         _ => {
+            let mut current_group: Option<&str> = None;
             for (index, metric) in card.metrics.iter().enumerate() {
+                if metric.group.as_deref() != current_group {
+                    if let Some(group) = metric.group.as_deref() {
+                        let header = text(&group.to_ascii_uppercase(), "section-title");
+                        header.set_margin_top(if current_group.is_some() { 8 } else { 4 });
+                        box_.append(&header);
+                    }
+                    current_group = metric.group.as_deref();
+                }
                 let marks = quota_marks(&card.state, metric);
                 let detail = if marks.tick.is_some() {
                     pace_context(&metric.detail)

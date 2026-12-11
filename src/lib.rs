@@ -55,6 +55,8 @@ struct TokenBadgerPlan {
     stale: bool,
     #[serde(default)]
     fetched_at: Option<String>,
+    #[serde(default)]
+    binding: Option<TokenBadgerMetric>,
     #[serde(default, deserialize_with = "null_as_empty_vec")]
     metrics: Vec<TokenBadgerMetric>,
     #[serde(default, deserialize_with = "null_as_empty_vec")]
@@ -63,6 +65,11 @@ struct TokenBadgerPlan {
 
 #[derive(Debug, Deserialize)]
 struct TokenBadgerMetric {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
+    #[serde(default)]
     label: String,
     #[serde(default, deserialize_with = "deserialize_percent")]
     percent: u16,
@@ -70,6 +77,8 @@ struct TokenBadgerMetric {
     value: String,
     #[serde(default)]
     reset_at: Option<String>,
+    #[serde(default)]
+    resets_at: Option<String>,
     #[serde(default)]
     window_secs: Option<u64>,
 }
@@ -154,6 +163,25 @@ fn format_balance(balance: &TokenBadgerBalance) -> Option<String> {
     }
 }
 
+fn tokenbadger_metric_to_usage_metric(m: TokenBadgerMetric) -> UsageMetric {
+    let value = if m.value.trim().is_empty() {
+        format!("{}%", m.percent)
+    } else {
+        m.value
+    };
+    UsageMetric {
+        id: non_empty(m.id),
+        group: non_empty(m.group),
+        label: m.label,
+        percent: m.percent,
+        value,
+        detail: String::new(),
+        headline: String::new(),
+        reset_at: non_empty(m.reset_at).or_else(|| non_empty(m.resets_at)),
+        window_secs: m.window_secs.filter(|&secs| secs > 0),
+    }
+}
+
 fn parse_usage_report(json: &str) -> Result<UsageReport, String> {
     let raw: serde_json::Value = serde_json::from_str(json).map_err(|error| error.to_string())?;
     if raw.get("plans").is_some() {
@@ -175,25 +203,11 @@ fn parse_usage_report(json: &str) -> Result<UsageReport, String> {
                 } else {
                     "error".to_owned()
                 };
+                let binding = plan.binding.map(tokenbadger_metric_to_usage_metric);
                 let metrics = plan
                     .metrics
                     .into_iter()
-                    .map(|m| {
-                        let value = if m.value.trim().is_empty() {
-                            format!("{}%", m.percent)
-                        } else {
-                            m.value
-                        };
-                        UsageMetric {
-                            label: m.label,
-                            percent: m.percent,
-                            value,
-                            detail: String::new(),
-                            headline: String::new(),
-                            reset_at: non_empty(m.reset_at),
-                            window_secs: m.window_secs.filter(|&secs| secs > 0),
-                        }
-                    })
+                    .map(tokenbadger_metric_to_usage_metric)
                     .collect();
                 let sections = plan
                     .balances
@@ -216,6 +230,7 @@ fn parse_usage_report(json: &str) -> Result<UsageReport, String> {
                     error: non_empty(plan.error),
                     stale: plan.stale,
                     fetched_at: non_empty(plan.fetched_at),
+                    binding,
                     metrics,
                     sections,
                 }
@@ -243,6 +258,8 @@ pub struct UsageEntry {
     #[serde(default)]
     pub fetched_at: Option<String>,
     #[serde(default)]
+    pub binding: Option<UsageMetric>,
+    #[serde(default)]
     pub metrics: Vec<UsageMetric>,
     #[serde(default)]
     pub sections: Vec<UsageSection>,
@@ -250,6 +267,10 @@ pub struct UsageEntry {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct UsageMetric {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub group: Option<String>,
     pub label: String,
     pub percent: u16,
     pub value: String,
@@ -665,6 +686,7 @@ pub enum MetricSeverity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardMetric {
+    pub group: Option<String>,
     pub label: String,
     pub value: String,
     pub detail: String,
@@ -750,6 +772,7 @@ fn spend_metrics(entry: &UsageEntry) -> Vec<CardMetric> {
         .iter()
         .filter_map(|section| match section {
             UsageSection::Text { label, value } => Some(CardMetric {
+                group: None,
                 label: label.clone(),
                 value: value.clone(),
                 detail: String::new(),
@@ -780,6 +803,7 @@ fn balance_metrics(entry: &UsageEntry) -> Vec<CardMetric> {
         )
         .take(1)
         .map(|value| CardMetric {
+            group: None,
             label: "Current balance".into(),
             value,
             detail: String::new(),
@@ -864,6 +888,7 @@ fn openrouter_key_spend(entry: &UsageEntry) -> Option<CardMetric> {
         }
     }
     Some(CardMetric {
+        group: None,
         label: "Key spend today".into(),
         value: today?,
         detail: week
@@ -897,6 +922,7 @@ fn openrouter_key_limit(entry: &UsageEntry) -> Option<CardMetric> {
         .unwrap_or(after);
     let total = money_value(total.trim())?;
     Some(CardMetric {
+        group: None,
         label: "This key limit remaining".into(),
         value: remaining.clone(),
         detail: format!("{remaining} of {total} remaining"),
@@ -1097,7 +1123,115 @@ fn elapsed_pct_from_window(reset_at: &str, window_secs: u64, now_unix: i64) -> O
     Some((u128::from(window_secs - remaining as u64) * 100 / u128::from(window_secs)) as u8)
 }
 
+fn refresh_countdown(reset_at: &str, now_unix: i64) -> Option<String> {
+    let reset = instant_unix(reset_at, 0)?;
+    let remaining = reset.checked_sub(now_unix)?;
+    if remaining <= 0 {
+        return None;
+    }
+    if remaining >= 86_400 {
+        let days = remaining / 86_400;
+        let hours = (remaining % 86_400) / 3600;
+        Some(format!("Refreshes in {days}d {hours}h"))
+    } else {
+        let hours = remaining / 3600;
+        let mins = (remaining % 3600) / 60;
+        Some(format!("Refreshes in {hours}h {mins:02}m"))
+    }
+}
+
+fn is_agy_gpt_oss_metric(metric: &UsageMetric) -> bool {
+    metric.group.as_deref().is_some_and(|g| {
+        g.eq_ignore_ascii_case("Claude & GPT Models") || g.eq_ignore_ascii_case("Claude & GPT OSS")
+    }) || metric.label == "Claude & GPT OSS"
+}
+
+fn metrics_match(a: &UsageMetric, b: &UsageMetric) -> bool {
+    if let (Some(id_a), Some(id_b)) = (a.id.as_deref(), b.id.as_deref()) {
+        return id_a == id_b;
+    }
+    a.group == b.group
+        && a.label == b.label
+        && (a.window_secs.is_none() || b.window_secs.is_none() || a.window_secs == b.window_secs)
+}
+
+fn select_quota_metrics<'a>(
+    id: &str,
+    entry: &'a UsageEntry,
+    config: &AppConfig,
+) -> Vec<(usize, &'a UsageMetric)> {
+    let limit = if id == "antigravity" { 4 } else { 3 };
+    let mut filtered: Vec<(usize, &'a UsageMetric)> = entry
+        .metrics
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            id != "antigravity" || config.show_agy_gpt_oss || !is_agy_gpt_oss_metric(m)
+        })
+        .collect();
+
+    if let Some(binding) = entry.binding.as_ref() {
+        let binding_pos = filtered.iter().position(|(_, m)| metrics_match(m, binding));
+        match binding_pos {
+            Some(pos) if filtered.len() > limit => {
+                if pos < limit {
+                    filtered.truncate(limit);
+                } else {
+                    let binding_item = filtered[pos];
+                    filtered.truncate(limit - 1);
+                    filtered.push(binding_item);
+                }
+            }
+            Some(_) => filtered.truncate(limit),
+            None => {
+                let visible = id != "antigravity"
+                    || config.show_agy_gpt_oss
+                    || !is_agy_gpt_oss_metric(binding);
+                if visible {
+                    if filtered.len() >= limit {
+                        filtered.truncate(limit - 1);
+                    }
+                    filtered.push((entry.metrics.len(), binding));
+                } else {
+                    filtered.truncate(limit);
+                }
+            }
+        }
+    } else {
+        filtered.truncate(limit);
+    }
+
+    filtered
+}
+
+fn group_metrics_by_family(metrics: Vec<CardMetric>) -> Vec<CardMetric> {
+    if !metrics.iter().any(|m| m.group.is_some()) {
+        return metrics;
+    }
+    let mut group_order: Vec<Option<String>> = Vec::new();
+    for metric in &metrics {
+        if !group_order.contains(&metric.group) {
+            group_order.push(metric.group.clone());
+        }
+    }
+    let mut grouped = Vec::with_capacity(metrics.len());
+    for group in group_order {
+        for metric in &metrics {
+            if metric.group == group {
+                grouped.push(metric.clone());
+            }
+        }
+    }
+    grouped
+}
+
 fn metric_label(id: &str, metric: &UsageMetric, agy_group_ordinal: Option<usize>) -> String {
+    if metric.group.is_some() {
+        let trimmed = metric.label.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
     let lower = metric.label.to_ascii_lowercase();
     let window = match metric.window_secs {
         Some(18_000) => Some("5-hour"),
@@ -1174,7 +1308,7 @@ fn distinct_metric_labels(mut metrics: Vec<CardMetric>) -> Vec<CardMetric> {
     for metric in &mut metrics {
         let original = metric.label.clone();
         let mut ordinal = 2;
-        while !seen.insert(metric.label.clone()) {
+        while !seen.insert((metric.group.clone(), metric.label.clone())) {
             metric.label = format!("{original} ({ordinal})");
             ordinal += 1;
         }
@@ -1266,16 +1400,9 @@ fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<V
                 } else if spend_only {
                     spend_metrics(entry)
                 } else {
-                    entry
-                        .metrics
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, m)| {
-                            id != "antigravity"
-                                || config.show_agy_gpt_oss
-                                || m.label != "Claude & GPT OSS"
-                        })
-                        .take(if id == "antigravity" { 4 } else { 3 })
+                    let selected = select_quota_metrics(id, entry, config);
+                    let built: Vec<CardMetric> = selected
+                        .into_iter()
                         .map(|(index, m)| {
                             let group_count = entry
                                 .metrics
@@ -1284,7 +1411,7 @@ fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<V
                                 .count();
                             let group_ordinal =
                                 (id == "antigravity" && group_count == 2).then(|| {
-                                    entry.metrics[..index]
+                                    entry.metrics[..index.min(entry.metrics.len())]
                                         .iter()
                                         .filter(|candidate| candidate.label == m.label)
                                         .count()
@@ -1322,21 +1449,31 @@ fn cards_from_json_at(json: &str, config: &AppConfig, now_unix: i64) -> Result<V
                                     None => (None, None),
                                 }
                             };
+                            let detail = if m.detail.trim().is_empty() {
+                                m.reset_at
+                                    .as_deref()
+                                    .and_then(|reset_at| refresh_countdown(reset_at, now_unix))
+                                    .unwrap_or_default()
+                            } else {
+                                m.detail.clone()
+                            };
                             CardMetric {
+                                group: m.group.clone(),
                                 label: if fraction.is_some() {
                                     metric_label(id, m, group_ordinal)
                                 } else {
                                     m.label.clone()
                                 },
                                 value: m.value.clone(),
-                                detail: m.detail.clone(),
+                                detail,
                                 fraction,
                                 elapsed_pct,
                                 pace,
                                 severity: None,
                             }
                         })
-                        .collect()
+                        .collect();
+                    group_metrics_by_family(built)
                 }),
             }
         })
@@ -1892,10 +2029,45 @@ mod tests {
         let json = include_str!("../tests/fixtures/tokenbadger-quota.json");
         let now = instant_unix("2026-12-07T21:00:00Z", 0).unwrap();
         let cards = visible_cards_at(json, &AppConfig::default(), now).unwrap();
-        // Disabled antigravity plan is skipped; remaining 5 plans map to canonical IDs.
+        // Disabled zai plan is skipped; remaining 6 plans map to canonical IDs.
         assert_eq!(
             cards.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-            ["anthropic", "openrouter", "deepseek", "muse", "openai"]
+            [
+                "anthropic",
+                "openrouter",
+                "deepseek",
+                "muse",
+                "openai",
+                "antigravity"
+            ]
+        );
+
+        let agy = card(&cards, "antigravity");
+        assert_eq!(agy.eyebrow, "AGY");
+        assert_eq!(agy.metrics.len(), 2);
+        assert_eq!(agy.metrics[0].group.as_deref(), Some("Gemini Models"));
+        assert_eq!(agy.metrics[0].label, "5-Hour");
+        assert_eq!(agy.metrics[0].detail, "Refreshes in 2h 30m");
+        assert_eq!(agy.metrics[1].group.as_deref(), Some("Gemini Models"));
+        assert_eq!(agy.metrics[1].label, "Weekly");
+        assert_eq!(agy.metrics[1].detail, "Refreshes in 3d 12h");
+
+        let opt_in = parse_config("show_agy_gpt_oss = true").unwrap();
+        let opt_in_cards = visible_cards_at(json, &opt_in, now).unwrap();
+        let agy_opt_in = card(&opt_in_cards, "antigravity");
+        assert_eq!(agy_opt_in.metrics.len(), 4);
+        assert_eq!(
+            agy_opt_in
+                .metrics
+                .iter()
+                .map(|m| (m.group.as_deref(), m.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Some("Gemini Models"), "5-Hour"),
+                (Some("Gemini Models"), "Weekly"),
+                (Some("Claude & GPT Models"), "5-Hour"),
+                (Some("Claude & GPT Models"), "Weekly"),
+            ]
         );
 
         // Claude: float percent rounds cleanly, pace + elapsed_pct computed from reset_at + window_secs.
@@ -1947,6 +2119,108 @@ mod tests {
             selected.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
             ["anthropic", "muse", "openai"]
         );
+    }
+
+    #[test]
+    fn antigravity_preserves_binding_metric_beyond_four_rows_and_groups_families() {
+        let now = instant_unix("2026-12-07T21:00:00Z", 0).unwrap();
+        let json = serde_json::json!({
+            "schema_version": 1,
+            "plans": [{
+                "id": "antigravity",
+                "vendor": "antigravity",
+                "display_name": "Antigravity",
+                "plan": "Standard",
+                "enabled": true,
+                "status": "ok",
+                "binding": {
+                    "id": "gemini-weekly",
+                    "group": "Gemini Models",
+                    "label": "Weekly",
+                    "percent": 75,
+                    "value": "75%",
+                    "resets_at": "2026-12-11T09:00:00Z",
+                    "window_secs": 604800
+                },
+                "metrics": [
+                    {
+                        "id": "gemini-5h",
+                        "group": "Gemini Models",
+                        "label": "5-Hour",
+                        "percent": 10,
+                        "value": "10%",
+                        "resets_at": "2026-12-07T23:30:00Z",
+                        "window_secs": 18000
+                    },
+                    {
+                        "id": "claude-5h",
+                        "group": "Claude & GPT Models",
+                        "label": "5-Hour",
+                        "percent": 20,
+                        "value": "20%",
+                        "reset_at": "2026-12-07T23:30:00Z",
+                        "window_secs": 18000
+                    },
+                    {
+                        "id": "claude-weekly",
+                        "group": "Claude & GPT Models",
+                        "label": "Weekly",
+                        "percent": 30,
+                        "value": "30%",
+                        "reset_at": "2026-12-11T09:00:00Z",
+                        "window_secs": 604800
+                    },
+                    {
+                        "id": "other-window",
+                        "group": "Other Models",
+                        "label": "Daily",
+                        "percent": 40,
+                        "value": "40%",
+                        "reset_at": "2026-12-08T09:00:00Z",
+                        "window_secs": 86400
+                    },
+                    {
+                        "id": "gemini-weekly",
+                        "group": "Gemini Models",
+                        "label": "Weekly",
+                        "percent": 75,
+                        "value": "75%",
+                        "resets_at": "2026-12-11T09:00:00Z",
+                        "window_secs": 604800
+                    }
+                ]
+            }]
+        })
+        .to_string();
+
+        let config = parse_config("show_agy_gpt_oss = true").unwrap();
+        let cards = visible_cards_at(&json, &config, now).unwrap();
+        let agy = card(&cards, "antigravity");
+        assert_eq!(agy.metrics.len(), 4);
+        assert!(
+            agy.metrics
+                .iter()
+                .any(|m| m.group.as_deref() == Some("Gemini Models")
+                    && m.label == "Weekly"
+                    && m.value == "75%"
+                    && m.detail == "Refreshes in 3d 12h"),
+            "binding metric must not be dropped when >4 rows exist: {:?}",
+            agy.metrics
+        );
+        // Families are grouped together and labels keep clean "5-Hour" / "Weekly" without (2).
+        assert_eq!(
+            agy.metrics
+                .iter()
+                .map(|m| (m.group.as_deref(), m.label.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Some("Gemini Models"), "5-Hour"),
+                (Some("Gemini Models"), "Weekly"),
+                (Some("Claude & GPT Models"), "5-Hour"),
+                (Some("Claude & GPT Models"), "Weekly"),
+            ]
+        );
+        assert_eq!(agy.metrics[0].detail, "Refreshes in 2h 30m");
     }
 
     #[test]

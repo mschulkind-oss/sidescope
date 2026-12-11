@@ -396,6 +396,7 @@ fn disk_mount_metric(
         None => {}
     }
     CardMetric {
+        group: None,
         label,
         value,
         detail,
@@ -435,6 +436,7 @@ fn pct(used: u64, total: u64) -> u64 {
 
 pub fn metric(label: &str, value: String, detail: &str) -> CardMetric {
     CardMetric {
+        group: None,
         label: label.into(),
         value,
         detail: detail.into(),
@@ -546,6 +548,7 @@ impl Sampler {
                             .unwrap_or(&mount.path)
                             .to_owned();
                         metrics.push(CardMetric {
+                            group: None,
                             label,
                             value: "Unavailable".into(),
                             detail: format!("{}: {reason}", mount.path),

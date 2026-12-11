@@ -125,6 +125,65 @@
       "vendor": "antigravity",
       "display_name": "Antigravity",
       "plan": "Standard",
+      "enabled": true,
+      "status": "ok",
+      "error": null,
+      "stale": false,
+      "fetched_at": "2026-12-07T20:55:00Z",
+      "binding": {
+        "id": "gemini-weekly",
+        "group": "Gemini Models",
+        "label": "Weekly",
+        "percent": 42,
+        "value": "42%",
+        "reset_at": "2026-12-11T09:00:00Z",
+        "window_secs": 604800
+      },
+      "metrics": [
+        {
+          "id": "gemini-5h",
+          "group": "Gemini Models",
+          "label": "5-Hour",
+          "percent": 15,
+          "value": "15%",
+          "reset_at": "2026-12-07T23:30:00Z",
+          "window_secs": 18000
+        },
+        {
+          "id": "gemini-weekly",
+          "group": "Gemini Models",
+          "label": "Weekly",
+          "percent": 42,
+          "value": "42%",
+          "reset_at": "2026-12-11T09:00:00Z",
+          "window_secs": 604800
+        },
+        {
+          "id": "claude-5h",
+          "group": "Claude & GPT Models",
+          "label": "5-Hour",
+          "percent": 8,
+          "value": "8%",
+          "reset_at": "2026-12-07T23:30:00Z",
+          "window_secs": 18000
+        },
+        {
+          "id": "claude-weekly",
+          "group": "Claude & GPT Models",
+          "label": "Weekly",
+          "percent": 19,
+          "value": "19%",
+          "reset_at": "2026-12-11T09:00:00Z",
+          "window_secs": 604800
+        }
+      ],
+      "balances": []
+    },
+    {
+      "id": "zai",
+      "vendor": "zai",
+      "display_name": "Z.AI",
+      "plan": "GLM Coding Pro",
       "enabled": false,
       "status": "ok",
       "error": null,
