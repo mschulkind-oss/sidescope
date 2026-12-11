@@ -14,7 +14,7 @@
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = with pkgs; [ pkg-config wrapGAppsHook4 ];
           buildInputs = with pkgs; [ gtk4 libadwaita ];
-          nativeCheckInputs = [ pkgs.curl ];
+          nativeCheckInputs = [ pkgs.curl pkgs.python3 pkgs.jq ];
           gappsWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath [ pkgs.curl ]) ];
           env.SIDESCOPE_REVISION = self.shortRev or self.dirtyShortRev or "nix";
           meta = with pkgs.lib; {
