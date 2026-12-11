@@ -2,7 +2,6 @@
 title: "Compact dashboard QA"
 date: 2026-11-21
 status: accepted
-stage: BUILT
 summary: "What was observed for the compact dashboard, and what was not."
 ---
 
