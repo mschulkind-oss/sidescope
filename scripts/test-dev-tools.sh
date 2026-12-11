@@ -45,4 +45,26 @@ if env -u YOLO_HOST_DIR -u IN_NIX_SHELL PATH="$TMP/empty" \
   exit 1
 fi
 grep -q 'missing tokenbadger' "$TMP/live-output"
+
+# Impact-based test targeting maps changed files deterministically.
+docs_plan=$(bash scripts/test-impacted.sh --dry-run --files "docs/guide.md")
+echo "$docs_plan" | grep -q 'No code/test changes detected'
+
+chart_plan=$(bash scripts/test-impacted.sh --dry-run --visual --files "src/chart/view.rs")
+echo "$chart_plan" | grep -q '\[rust\] cargo test --lib chart'
+echo "$chart_plan" | grep -q '\[rust\] cargo test --test charts'
+echo "$chart_plan" | grep -q '\[visual\] .*charts'
+
+density_plan=$(bash scripts/test-impacted.sh --dry-run --visual --files "src/density.rs")
+echo "$density_plan" | grep -q '\[rust\] cargo test --lib density'
+echo "$density_plan" | grep -q '\[visual\] .*density'
+
+layer_plan=$(bash scripts/test-impacted.sh --dry-run --visual --files "src/layer_shell.rs")
+echo "$layer_plan" | grep -q '\[rust\] cargo test --features layer-shell layer_shell'
+echo "$layer_plan" | grep -q '\[visual\] cargo build --features layer-shell .*layer-shell'
+
+cargo_plan=$(bash scripts/test-impacted.sh --dry-run --files "Cargo.toml")
+echo "$cargo_plan" | grep -q '\[rust\] cargo test'
+echo "$cargo_plan" | grep -q '\[script\] bash scripts/test-dev-tools.sh'
+
 printf 'native environment routing and dependency diagnostics: passed\n'

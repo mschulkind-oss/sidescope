@@ -11,16 +11,14 @@ doctor-visual:
     ./scripts/native-env.sh bash scripts/doctor.sh --visual
 
 build:
-    ./scripts/native-env.sh bash scripts/doctor.sh --build
-    ./scripts/native-env.sh cargo build
+    ./scripts/native-env.sh bash -c 'bash scripts/doctor.sh --build && cargo build'
 
 dev:
     ./scripts/native-env.sh bash scripts/doctor.sh --live
     ./scripts/native-env.sh bash scripts/dev-watch.sh
 
 demo:
-    ./scripts/native-env.sh bash scripts/doctor.sh --build
-    ./scripts/native-env.sh cargo run -- --report tests/fixtures/usage.json
+    ./scripts/native-env.sh bash -c 'bash scripts/doctor.sh --build && cargo run -- --report tests/fixtures/usage.json'
 
 run *args:
     ./scripts/native-env.sh cargo run -- {{ args }}
@@ -36,25 +34,56 @@ lint:
     ./scripts/native-env.sh cargo clippy --all-targets -- -D warnings
 
 lint-ci:
-    ./scripts/native-env.sh cargo fmt --check
-    ./scripts/native-env.sh cargo clippy --all-targets -- -D warnings
+    ./scripts/native-env.sh bash -c 'cargo fmt --check && cargo clippy --all-targets -- -D warnings'
+
+test-unit *args:
+    ./scripts/native-env.sh cargo test --lib {{ args }}
+
+test-rust *args:
+    ./scripts/native-env.sh cargo test {{ args }}
+
+test-scripts:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scripts=(scripts/test-dev-tools.sh scripts/test-dev-watch.sh scripts/test-deploy.sh scripts/test-release.sh)
+    declare -A pids=()
+    for sc in "${scripts[@]}"; do
+      bash "$sc" &
+      pids[$sc]=$!
+    done
+    failed=0
+    for sc in "${scripts[@]}"; do
+      if ! wait "${pids[$sc]}"; then
+        echo "FAILED: $sc" >&2
+        failed=1
+      fi
+    done
+    exit "$failed"
 
 test:
     ./scripts/native-env.sh cargo test
-    bash scripts/test-dev-tools.sh
-    bash scripts/test-dev-watch.sh
-    bash scripts/test-deploy.sh
-    bash scripts/test-release.sh
+    just test-scripts
+
+test-impacted *args:
+    bash scripts/test-impacted.sh {{ args }}
 
 # Regenerate the checked-in key matrix from the built binary.
 charts-matrix:
-    ./scripts/native-env.sh cargo build
-    ./scripts/native-env.sh bash -c 'bash scripts/charts-matrix.sh "$CARGO_TARGET_DIR/debug/sidescope"'
+    ./scripts/native-env.sh bash -c 'cargo build && bash scripts/charts-matrix.sh "$CARGO_TARGET_DIR/debug/sidescope"'
 
-test-visual:
-    ./scripts/native-env.sh bash scripts/doctor.sh --visual
-    ./scripts/native-env.sh cargo build
-    ./scripts/native-env.sh bash scripts/visual-test.sh
+test-visual *suites:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args="{{ suites }}"
+    if [[ " $args " == *" --list "* || " $args " == *" --help "* || " $args " == *" -h "* ]]; then
+      bash scripts/visual-run.sh $args
+      exit 0
+    fi
+    build_cmd="cargo build"
+    if [[ " $args " == *" layer-shell "* || " $args " == *" --with-layer-shell "* ]]; then
+      build_cmd="cargo build --features layer-shell"
+    fi
+    ./scripts/native-env.sh bash -c "bash scripts/doctor.sh --visual && $build_cmd && bash scripts/visual-run.sh $args"
 
 # Install this checkout for the current user: a release binary in $XDG_BIN_HOME
 # or ~/.local/bin. No root, no system prefix, no edits to your configuration.
