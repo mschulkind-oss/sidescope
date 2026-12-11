@@ -2,7 +2,6 @@
 title: "Compact dashboard tasks"
 date: 2026-11-21
 status: in-review
-stage: BUILT
 next: "Owner checks the compact dashboard on a real desktop; optional backlog below stays unbuilt until asked"
 tags: [tasks, dashboard, charts]
 summary: "What remains after the compact dashboard was built, verified on invented data and graduated to a reference."
