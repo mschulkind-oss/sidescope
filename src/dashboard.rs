@@ -1,6 +1,8 @@
 //! Linux local telemetry. Histories are session-only, never spend estimates.
 use crate::{Card, CardMetric, CardState, CoreReading, Graph, MetricSeverity};
-use std::collections::{BTreeMap, VecDeque};
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::ffi::CString;
 use std::time::Instant;
 
 pub const SAMPLE_SECS: u64 = 2;
@@ -177,13 +179,72 @@ pub fn network_rate(
     })
 }
 
+const MIB: u64 = 1_048_576;
 const GIB: u64 = 1_073_741_824;
+const TIB: u64 = 1_099_511_627_776;
 const DISK_WARN_PCT: u16 = 80;
 const DISK_CRIT_PCT: u16 = 90;
 const DISK_WARN_FREE_BYTES: u64 = 500 * GIB;
 const DISK_CRIT_FREE_BYTES: u64 = 300 * GIB;
+const MAX_DISK_LABEL_CHARS: usize = 80;
 
-/// Root filesystem space in bytes: `used` matches `df` Used, `available`
+/// One configured filesystem mountpoint for the built-in Disk card.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiskMountConfig {
+    pub path: String,
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Validates configured `disks` entries before startup.
+pub fn validate_disk_mounts(mounts: &[DiskMountConfig]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for (index, mount) in mounts.iter().enumerate() {
+        let path = &mount.path;
+        if path.is_empty() {
+            return Err(format!("disks[{index}].path must not be empty"));
+        }
+        if !path.starts_with('/') {
+            return Err(format!(
+                "disks[{index}].path must be an absolute path starting with '/'"
+            ));
+        }
+        if path.contains('\0') || path.chars().any(char::is_control) {
+            return Err(format!(
+                "disks[{index}].path must not contain control characters"
+            ));
+        }
+        if path.len() > 1 && path.ends_with('/') {
+            return Err(format!(
+                "disks[{index}].path must not have a trailing '/' (use '{}')",
+                path.trim_end_matches('/')
+            ));
+        }
+        if !seen.insert(path.as_str()) {
+            return Err(format!("duplicate disk mount path '{path}'"));
+        }
+        if let Some(label) = &mount.label {
+            let trimmed = label.trim();
+            if trimmed.is_empty() {
+                return Err(format!("disks[{index}].label must not be empty"));
+            }
+            if trimmed.chars().count() > MAX_DISK_LABEL_CHARS {
+                return Err(format!(
+                    "disks[{index}].label must be at most {MAX_DISK_LABEL_CHARS} characters"
+                ));
+            }
+            if label.chars().any(char::is_control) {
+                return Err(format!(
+                    "disks[{index}].label must not contain control characters"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Filesystem space in bytes: `used` matches `df` Used, `available`
 /// matches `df` Available (excluding root-reserved blocks), `total` is total
 /// filesystem capacity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +255,12 @@ pub struct DiskStats {
 }
 
 impl DiskStats {
+    /// Total space usable by normal users (`used + available`, excluding
+    /// root-reserved blocks).
+    pub fn non_root_total(self) -> Option<u64> {
+        self.used.checked_add(self.available)
+    }
+
     /// User-visible occupancy percentage matching `df` (`used / (used + available)`).
     pub fn used_pct(self) -> u16 {
         let usable = u128::from(self.used) + u128::from(self.available);
@@ -203,7 +270,19 @@ impl DiskStats {
     }
 }
 
-/// Low-headroom severity for a root filesystem.
+/// Formats disk byte counts in compact binary units: `MiB` below 1 GiB, `GiB`
+/// below 1 TiB, and `TiB` at or above 1 TiB (one decimal place).
+pub fn disk_bytes(value: u64) -> String {
+    if value < GIB {
+        format!("{:.1} MiB", value as f64 / MIB as f64)
+    } else if value < TIB {
+        format!("{:.1} GiB", value as f64 / GIB as f64)
+    } else {
+        format!("{:.1} TiB", value as f64 / TIB as f64)
+    }
+}
+
+/// Low-headroom severity for a filesystem mount.
 ///
 /// Percentage thresholds apply to every filesystem (`>= 80%` amber, `>= 90%`
 /// red). Absolute free-space thresholds (`< 500 GiB` amber, `< 300 GiB` red)
@@ -263,48 +342,80 @@ pub fn disk_usage(
     Ok((stats.used, stats.available))
 }
 
-fn root_disk() -> Result<DiskStats, String> {
+fn stat_mount(path: &str) -> Result<DiskStats, String> {
+    let c_path = CString::new(path).map_err(|_| "Invalid mount path".to_string())?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // The constant is NUL-terminated, statvfs initializes the struct on success.
-    let result = unsafe { libc::statvfs(c"/".as_ptr(), stat.as_mut_ptr()) };
+    // `c_path` is NUL-terminated; `statvfs` initializes `stat` on success.
+    let result = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
     if result != 0 {
-        return Err("Root filesystem statistics unavailable".into());
+        let err = std::io::Error::last_os_error();
+        return Err(format!("Filesystem statistics unavailable ({err})"));
     }
     let stat = unsafe { stat.assume_init() };
     disk_stats(stat.f_blocks, stat.f_bfree, stat.f_bavail, stat.f_frsize)
 }
 
-pub fn disk_card(stats: DiskStats, subtitle: &str) -> Card {
+fn disk_mount_metric(
+    mount: &DiskMountConfig,
+    stats: DiskStats,
+    stale_reason: Option<&str>,
+) -> CardMetric {
+    let label = mount
+        .label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&mount.path)
+        .to_owned();
     let pct = stats.used_pct();
     let severity = disk_headroom(stats);
-    let used_detail = match severity {
-        Some(MetricSeverity::Critical) => {
-            format!("CRITICAL HEADROOM · {} free", bytes(stats.available))
-        }
-        Some(MetricSeverity::Warning) => {
-            format!("LOW HEADROOM · {} free", bytes(stats.available))
-        }
-        None => String::new(),
+    let free = disk_bytes(stats.available);
+    let non_root_total = stats.non_root_total().unwrap_or(stats.total);
+    let value = match stale_reason {
+        Some(_) => format!("{pct}% · {free} free (stale)"),
+        None => format!("{pct}% · {free} free"),
     };
-    let used_metric = CardMetric {
-        label: "Used / total".into(),
-        value: format!("{} / {} ({pct}%)", bytes(stats.used), bytes(stats.total)),
-        detail: used_detail,
+    let mut detail = match stale_reason {
+        Some(reason) => format!(
+            "{} (stale: {reason}) · {} used of {} normal-user space (df Available; excludes reserved blocks)",
+            mount.path,
+            disk_bytes(stats.used),
+            disk_bytes(non_root_total)
+        ),
+        None => format!(
+            "{} · {} used of {} normal-user space (df Available; excludes reserved blocks)",
+            mount.path,
+            disk_bytes(stats.used),
+            disk_bytes(non_root_total)
+        ),
+    };
+    match severity {
+        Some(MetricSeverity::Critical) => detail.push_str(" · CRITICAL HEADROOM"),
+        Some(MetricSeverity::Warning) => detail.push_str(" · LOW HEADROOM"),
+        None => {}
+    }
+    CardMetric {
+        label,
+        value,
+        detail,
         fraction: Some(pct),
         elapsed_pct: None,
         pace: None,
         severity,
+    }
+}
+
+pub fn disk_card(stats: DiskStats, subtitle: &str) -> Card {
+    let root = DiskMountConfig {
+        path: "/".into(),
+        label: None,
     };
-    let free_metric = CardMetric {
-        label: "Free".into(),
-        value: bytes(stats.available),
-        detail: "Normal-user space (df Available); excludes reserved blocks".into(),
-        fraction: None,
-        elapsed_pct: None,
-        pace: None,
-        severity,
-    };
-    card("disk", "Disk", subtitle, vec![used_metric, free_metric])
+    card(
+        "disk",
+        "Disk",
+        subtitle,
+        vec![disk_mount_metric(&root, stats, None)],
+    )
 }
 
 pub fn bytes(value: u64) -> String {
@@ -375,8 +486,97 @@ pub struct Sampler {
     network: Option<(Instant, NetworkCounters)>,
     histories: BTreeMap<String, History>,
     cached: BTreeMap<String, Card>,
+    disk_mounts: Option<Vec<DiskMountConfig>>,
+    disk_last: BTreeMap<String, DiskStats>,
 }
 impl Sampler {
+    pub fn with_disk_mounts(disk_mounts: Option<Vec<DiskMountConfig>>) -> Self {
+        Self {
+            disk_mounts,
+            ..Self::default()
+        }
+    }
+
+    pub fn sample_disks_with<F>(&mut self, mut query: F) -> Card
+    where
+        F: FnMut(&str) -> Result<DiskStats, String>,
+    {
+        if self.disk_mounts.as_deref() == Some(&[]) {
+            self.disk_last.clear();
+            return unavailable("disk", "Disk", "No disk mounts selected");
+        }
+        let default_mounts = [DiskMountConfig {
+            path: "/".into(),
+            label: None,
+        }];
+        let (mounts, subtitle): (&[DiskMountConfig], String) = match &self.disk_mounts {
+            None => (&default_mounts, "Root filesystem /".into()),
+            Some(list) if list.len() == 1 => (list.as_slice(), list[0].path.clone()),
+            Some(list) => (list.as_slice(), format!("{} configured mounts", list.len())),
+        };
+        let active: HashSet<&str> = mounts.iter().map(|m| m.path.as_str()).collect();
+        self.disk_last
+            .retain(|path, _| active.contains(path.as_str()));
+
+        let mut metrics = Vec::with_capacity(mounts.len());
+        let mut failures = Vec::new();
+        let mut any_live_or_retained = false;
+        let mut any_stale = false;
+
+        for mount in mounts {
+            match query(&mount.path) {
+                Ok(stats) => {
+                    self.disk_last.insert(mount.path.clone(), stats);
+                    metrics.push(disk_mount_metric(mount, stats, None));
+                    any_live_or_retained = true;
+                }
+                Err(reason) => {
+                    failures.push(format!("{}: {reason}", mount.path));
+                    if let Some(&prior) = self.disk_last.get(&mount.path) {
+                        metrics.push(disk_mount_metric(mount, prior, Some(&reason)));
+                        any_live_or_retained = true;
+                        any_stale = true;
+                    } else {
+                        let label = mount
+                            .label
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&mount.path)
+                            .to_owned();
+                        metrics.push(CardMetric {
+                            label,
+                            value: "Unavailable".into(),
+                            detail: format!("{}: {reason}", mount.path),
+                            fraction: None,
+                            elapsed_pct: None,
+                            pace: None,
+                            severity: None,
+                        });
+                    }
+                }
+            }
+        }
+
+        if !any_live_or_retained {
+            return unavailable("disk", "Disk", &failures.join("; "));
+        }
+
+        let mut c = card("disk", "Disk", &subtitle, metrics);
+        let mut note = format!("Linux · {SAMPLE_SECS}s · statvfs");
+        if any_stale {
+            c.state = CardState::Stale;
+            note.push_str("\nSTALE · last successful sample retained for failing mount(s)");
+        } else {
+            note.push_str("\nSampled just now");
+        }
+        for failure in &failures {
+            note.push('\n');
+            note.push_str(failure);
+        }
+        c.note = note;
+        c
+    }
     fn history(&mut self, key: &str, value: u64, label: String, ceiling: u64) -> Graph {
         let history = self.histories.entry(key.into()).or_default();
         history.push(value);
@@ -430,12 +630,12 @@ impl Sampler {
             .and_then(|s| parse_network(&s))
             .inspect_err(|_| self.network = None)
             .and_then(|n| self.network_card(n, Instant::now()));
-        let disk = root_disk().map(|stats| disk_card(stats, "Root filesystem /"));
+        let disk = self.sample_disks_with(stat_mount);
         vec![
             self.retain("cpu", "CPU", cpu),
             self.retain("ram", "Memory", ram),
             self.retain("network", "Network", network),
-            self.retain("disk", "Disk", disk),
+            disk,
         ]
     }
     fn cpu_card(&mut self, current: BTreeMap<String, CpuTicks>) -> Result<Card, String> {
@@ -701,14 +901,48 @@ pub fn demo_cards() -> Vec<Card> {
         cpu,
         memory,
         net,
-        disk_card(
-            DiskStats {
-                used: 186 * GIB,
-                available: 280 * GIB,
-                total: 466 * GIB,
-            },
-            "Synthetic root filesystem /",
-        ),
+        {
+            let mounts = [
+                (
+                    DiskMountConfig {
+                        path: "/".into(),
+                        label: Some("NVMe".into()),
+                    },
+                    DiskStats {
+                        used: 186 * GIB,
+                        available: 280 * GIB,
+                        total: 466 * GIB,
+                    },
+                ),
+                (
+                    DiskMountConfig {
+                        path: "/workspace".into(),
+                        label: Some("SATA".into()),
+                    },
+                    DiskStats {
+                        used: 560 * GIB,
+                        available: 371 * GIB,
+                        total: 931 * GIB,
+                    },
+                ),
+                (
+                    DiskMountConfig {
+                        path: "/archive".into(),
+                        label: Some("HDD".into()),
+                    },
+                    DiskStats {
+                        used: 2 * TIB + 256 * GIB,
+                        available: TIB + 410 * GIB,
+                        total: 3 * TIB + 666 * GIB,
+                    },
+                ),
+            ];
+            let metrics = mounts
+                .iter()
+                .map(|(m, stats)| disk_mount_metric(m, *stats, None))
+                .collect();
+            card("disk", "Disk", "3 synthetic mounts", metrics)
+        },
         crate::sensors::demo_card(),
     ]
 }
@@ -894,15 +1128,122 @@ mod tests {
         };
         let card = disk_card(stats, "Root filesystem /");
         assert_eq!(card.id, "disk");
-        assert_eq!(card.metrics.len(), 2);
-        assert_eq!(card.metrics[0].label, "Used / total");
-        assert_eq!(card.metrics[0].value, "3500.0 GiB / 3737.0 GiB (93%)");
+        assert_eq!(card.metrics.len(), 1);
+        assert_eq!(card.metrics[0].label, "/");
+        assert_eq!(card.metrics[0].value, "93% · 237.0 GiB free");
         assert_eq!(card.metrics[0].fraction, Some(93));
         assert_eq!(card.metrics[0].severity, Some(MetricSeverity::Critical));
-        assert!(card.metrics[0].detail.starts_with("CRITICAL HEADROOM"));
-        assert_eq!(card.metrics[1].label, "Free");
-        assert_eq!(card.metrics[1].value, "237.0 GiB");
-        assert_eq!(card.metrics[1].severity, Some(MetricSeverity::Critical));
+        assert!(card.metrics[0].detail.contains("CRITICAL HEADROOM"));
+        assert!(card.metrics[0].detail.contains("normal-user space"));
+    }
+
+    #[test]
+    fn disk_bytes_and_non_root_percent_math_cover_units_and_edges() {
+        assert_eq!(disk_bytes(512 * MIB), "512.0 MiB");
+        assert_eq!(disk_bytes(GIB - 1), "1024.0 MiB");
+        assert_eq!(disk_bytes(GIB), "1.0 GiB");
+        assert_eq!(disk_bytes(280 * GIB), "280.0 GiB");
+        assert_eq!(disk_bytes(TIB), "1.0 TiB");
+        assert_eq!(disk_bytes(2 * TIB + 512 * GIB), "2.5 TiB");
+
+        // Zero-size filesystem yields 0% without dividing by zero.
+        let empty = DiskStats {
+            used: 0,
+            available: 0,
+            total: 0,
+        };
+        assert_eq!(empty.non_root_total(), Some(0));
+        assert_eq!(empty.used_pct(), 0);
+
+        // Full for normal users (available == 0) with root-reserved blocks still reports 100%.
+        let full_with_reserve = disk_stats(100, 5, 0, GIB).unwrap();
+        assert_eq!(full_with_reserve.used, 95 * GIB);
+        assert_eq!(full_with_reserve.available, 0);
+        assert_eq!(full_with_reserve.non_root_total(), Some(95 * GIB));
+        assert_eq!(full_with_reserve.used_pct(), 100);
+    }
+
+    #[test]
+    fn multi_mount_sampler_handles_empty_partial_stale_and_total_failures() {
+        // Explicit empty list: intentional empty state, clears cached readings.
+        let mut empty_sampler = Sampler::with_disk_mounts(Some(vec![]));
+        let empty_card = empty_sampler.sample_disks_with(|_| unreachable!());
+        assert_eq!(
+            empty_card.state,
+            CardState::Unavailable("No disk mounts selected".into())
+        );
+        assert!(empty_card.metrics.is_empty());
+
+        // Multi-mount: partial failure where one mount was never read and another succeeds.
+        let mounts = vec![
+            DiskMountConfig {
+                path: "/".into(),
+                label: Some("NVMe".into()),
+            },
+            DiskMountConfig {
+                path: "/forge".into(),
+                label: None,
+            },
+            DiskMountConfig {
+                path: "/data".into(),
+                label: Some("HDD".into()),
+            },
+        ];
+        let mut sampler = Sampler::with_disk_mounts(Some(mounts));
+        let first = sampler.sample_disks_with(|path| match path {
+            "/" => Ok(DiskStats {
+                used: 200 * GIB,
+                available: 800 * GIB,
+                total: 1000 * GIB,
+            }),
+            "/forge" => Ok(DiskStats {
+                used: 500 * GIB,
+                available: 500 * GIB,
+                total: 1000 * GIB,
+            }),
+            "/data" => Err("No such file or directory".into()),
+            _ => unreachable!(),
+        });
+        assert_eq!(first.state, CardState::Ready);
+        assert_eq!(first.subtitle, "3 configured mounts");
+        assert_eq!(first.metrics.len(), 3);
+        assert_eq!(first.metrics[0].label, "NVMe");
+        assert_eq!(first.metrics[0].fraction, Some(20));
+        assert_eq!(first.metrics[1].label, "/forge");
+        assert_eq!(first.metrics[1].fraction, Some(50));
+        assert_eq!(first.metrics[2].label, "HDD");
+        assert_eq!(first.metrics[2].value, "Unavailable");
+        assert_eq!(first.metrics[2].fraction, None);
+        assert!(first.note.contains("/data: No such file or directory"));
+
+        // Second tick: /forge fails after prior read -> retained stale, card becomes Stale, / stays live.
+        let second = sampler.sample_disks_with(|path| match path {
+            "/" => Ok(DiskStats {
+                used: 250 * GIB,
+                available: 750 * GIB,
+                total: 1000 * GIB,
+            }),
+            "/forge" => Err("Input/output error".into()),
+            "/data" => Err("No such file or directory".into()),
+            _ => unreachable!(),
+        });
+        assert_eq!(second.state, CardState::Stale);
+        assert_eq!(second.metrics[0].value, "25% · 750.0 GiB free");
+        assert_eq!(second.metrics[0].fraction, Some(25));
+        assert_eq!(second.metrics[1].value, "50% · 500.0 GiB free (stale)");
+        assert_eq!(second.metrics[1].fraction, Some(50));
+        assert_eq!(second.metrics[2].value, "Unavailable");
+        assert_eq!(second.metrics[2].fraction, None);
+        assert!(second.note.contains("/forge: Input/output error"));
+
+        // Total failure with no prior readings -> CardState::Unavailable.
+        let mut fresh = Sampler::with_disk_mounts(Some(vec![DiskMountConfig {
+            path: "/missing".into(),
+            label: Some("Missing".into()),
+        }]));
+        let total_fail = fresh.sample_disks_with(|_| Err("ENOENT".into()));
+        assert!(matches!(total_fail.state, CardState::Unavailable(_)));
+        assert!(total_fail.metrics.is_empty());
     }
     #[test]
     #[cfg(target_os = "linux")]

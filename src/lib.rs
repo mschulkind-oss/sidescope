@@ -356,6 +356,9 @@ pub struct AppConfig {
     pub weather: Option<weather::WeatherConfig>,
     #[serde(default)]
     pub sensors: sensors::SensorConfig,
+    /// Optional disk mountpoints for the Disk card; omitted defaults to `"/"`.
+    #[serde(default)]
+    pub disks: Option<Vec<dashboard::DiskMountConfig>>,
     #[serde(default)]
     pub chart_sources: Vec<chart::config::ChartSourceConfig>,
     #[serde(default)]
@@ -452,6 +455,12 @@ pub fn parse_config_detailed(source: &str) -> Result<AppConfig, ConfigIssue> {
         location.validate().map_err(plain)?;
     }
     config.sensors.validate().map_err(plain)?;
+    if let Some(disks) = &config.disks {
+        dashboard::validate_disk_mounts(disks).map_err(|message| ConfigIssue {
+            message,
+            key: Some("disks".into()),
+        })?;
+    }
     if let Some(ids) = &config.layout {
         layout::parse_layout(ids)?;
     }
@@ -1850,6 +1859,59 @@ mod tests {
         assert_eq!(
             selected.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
             ["anthropic", "muse", "openai"]
+        );
+    }
+
+    #[test]
+    fn disk_mount_config_accepts_valid_and_rejects_invalid_entries() {
+        // Omitted defaults to None (Sampler uses "/").
+        assert_eq!(parse_config("").unwrap().disks, None);
+
+        // Empty list is an intentional empty selection.
+        assert_eq!(parse_config("disks = []").unwrap().disks, Some(vec![]));
+
+        // Inline array-of-tables and optional label.
+        let inline = parse_config(
+            r#"
+disks = [
+  { path = "/", label = "NVMe" },
+  { path = "/forge" },
+  { path = "/data", label = "HDD" },
+]
+"#,
+        )
+        .unwrap();
+        let disks = inline.disks.unwrap();
+        assert_eq!(disks.len(), 3);
+        assert_eq!(disks[0].path, "/");
+        assert_eq!(disks[0].label.as_deref(), Some("NVMe"));
+        assert_eq!(disks[1].path, "/forge");
+        assert_eq!(disks[1].label, None);
+
+        // [[disks]] table-array syntax works identically.
+        let table = parse_config("[[disks]]\npath = \"/data\"\nlabel = \"Archive\"\n").unwrap();
+        assert_eq!(table.disks.unwrap().len(), 1);
+
+        // Reject invalid paths, duplicates, unknown keys, and bad labels.
+        for bad in [
+            r#"disks = [{ path = "" }]"#,
+            r#"disks = [{ path = "relative/path" }]"#,
+            r#"disks = [{ path = "/data/" }]"#,
+            r#"disks = [{ path = "/bad\u0000path" }]"#,
+            r#"disks = [{ path = "/bad\npath" }]"#,
+            r#"disks = [{ path = "/data" }, { path = "/data", label = "Dup" }]"#,
+            r#"disks = [{ path = "/", label = "   " }]"#,
+            r#"disks = [{ path = "/", label = "bad\tlabel" }]"#,
+            r#"disks = [{ path = "/", extra = true }]"#,
+        ] {
+            assert!(parse_config(bad).is_err(), "expected error for: {bad}");
+        }
+        let long_label = "a".repeat(81);
+        assert!(
+            parse_config(&format!(
+                "disks = [{{ path = \"/\", label = \"{long_label}\" }}]"
+            ))
+            .is_err()
         );
     }
 }

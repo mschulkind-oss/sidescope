@@ -18,6 +18,13 @@ show_agy_gpt_oss = false
 # Top-level keys: keep these above the first [table] in this file.
 # clock = "24h"                  # default "12h" (3:05 PM); data timestamps stay RFC 3339
 # layout = ["charts", "anthropic", "cpu", "ram", "network"]
+# Optional mountpoints for the built-in Disk card; omitted defaults to "/".
+# Empty list (`disks = []`) intentionally selects no mounts.
+# disks = [
+#   { path = "/", label = "NVMe" },
+#   { path = "/forge", label = "SATA" },
+#   { path = "/data", label = "HDD" },
+# ]
 
 # Read-only hardware sensors; no setup or privileges needed if hwmon is exposed.
 # Omit this table for labeled CPU package/GPU edge temperatures and labeled fans.

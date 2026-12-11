@@ -810,7 +810,14 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
         });
     }
     if !demo {
-        start_local_sampling(&window, &wide_stack, &narrow_stack, &data, &config.sensors);
+        start_local_sampling(
+            &window,
+            &wide_stack,
+            &narrow_stack,
+            &data,
+            &config.sensors,
+            &config.disks,
+        );
         if let Some(location) = &config.weather {
             let busy = Rc::new(std::cell::Cell::new(false));
             refresh_weather(&window, &wide_stack, &narrow_stack, &data, location, &busy);
@@ -2975,12 +2982,14 @@ fn start_local_sampling(
     narrow: &gtk::Box,
     data: &Rc<RefCell<DashboardData>>,
     sensor_config: &sensors::SensorConfig,
+    disk_mounts: &Option<Vec<dashboard::DiskMountConfig>>,
 ) {
     let sensor_config = sensor_config.clone();
+    let disk_mounts = disk_mounts.clone();
     // One bounded channel prevents an inactive UI from accumulating samples.
     let (tx, rx) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
-        let mut sampler = dashboard::Sampler::default();
+        let mut sampler = dashboard::Sampler::with_disk_mounts(disk_mounts);
         let mut sensor_sampler = sensors::Sampler::default();
         loop {
             let mut cards = sampler.sample();

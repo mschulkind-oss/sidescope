@@ -97,6 +97,8 @@ CONFIGURATION:
                             Include Antigravity's separate Claude & GPT OSS pool
     theme = \"original\"      Optional theme id (e.g. \"original\", \"paper\", \"terminal\")
     density = \"screen-fit\"  \"screen-fit\" (default) or \"comfortable\"
+    disks = [{{ path = \"/\", label = \"NVMe\" }}]
+                            Optional mountpoints for the Disk card (omitted defaults to \"/\"; [] hides mounts)
 
   [sensors]                 Optional hardware sensor override (defaults to labeled CPU/GPU/fans)
     channels = [

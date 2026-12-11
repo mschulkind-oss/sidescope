@@ -40,7 +40,7 @@ Sidescope dynamically links GTK4 and libadwaita (except when run via the Nix fla
 
 | Group | Cards | Requirements |
 | --- | --- | --- |
-| **System telemetry** | CPU + per-logical-core graphs, Memory/Swap, Network throughput, Root Disk, Hardware Sensors (`hwmon` temps & fans) | Built-in (`/proc`, `/sys/class/hwmon`); zero config |
+| **System telemetry** | CPU + per-logical-core graphs, Memory/Swap, Network throughput, Disk mount meters (defaults to `/`, configurable via `disks`), Hardware Sensors (`hwmon` temps & fans) | Built-in (`/proc`, `statvfs`, `/sys/class/hwmon`); zero config |
 | **AI usage** | Claude, Codex, OpenRouter, DeepSeek, Antigravity (`Agy`), Muse Code | Optional: `tokenbadger` on `PATH` |
 | **Weather & Air** | Current conditions, 12-hour & 5-day forecast, US AQI & PM2.5 | Optional: `curl` on `PATH` + explicit `[weather]` coordinates |
 | **Charts** | Time series, time bars and ranked bars from your own command's JSON | Optional: `[[chart_sources]]` and `[[chart_cards]]`; see [section 7](#7-charts-from-local-commands) |
@@ -115,7 +115,25 @@ units = "celsius" # or "fahrenheit"
 
 ---
 
-## 6. Hardware Sensors
+## 6. Disk Mounts & Hardware Sensors
+
+### Disk mountpoints (`disks`)
+
+By default, the built-in Disk card queries `/` via `statvfs` and renders a usage meter (`% used` and free space in binary `MiB`/`GiB`/`TiB` units under `df` normal-user space semantics).
+
+To watch multiple mountpoints, set the top-level `disks` list in `config.toml` (above the first `[table]`):
+
+```toml
+disks = [
+  { path = "/", label = "NVMe" },
+  { path = "/forge", label = "SATA" },
+  { path = "/data", label = "HDD" },
+]
+```
+
+`label` is optional and defaults to `path`. Setting `disks = []` intentionally selects no mounts.
+
+### Hardware sensors (`[sensors]`)
 
 By default, Sidescope automatically discovers labeled CPU package / GPU edge temperatures and labeled fans under `/sys/class/hwmon`.
 
