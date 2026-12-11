@@ -16,7 +16,7 @@ if [[ -n "${YOLO_HOST_DIR:-}" ]]; then
     echo 'native-env: this jail needs Nix to supply GTK development libraries' >&2
     exit 1
   fi
-  exec env -u LD_LIBRARY_PATH nix develop --command "$@"
+  exec env -u LD_LIBRARY_PATH -u BASH_ENV nix develop --command "$@"
 fi
 export CARGO_TARGET_DIR="$ROOT/target/host"
 exec "$@"

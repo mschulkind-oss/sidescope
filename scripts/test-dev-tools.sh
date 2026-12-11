@@ -21,13 +21,15 @@ cat > "$TMP/bin/nix" <<'MOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$*" > "$MOCK_LOG"
 printf '%s' "${LD_LIBRARY_PATH:-}" > "$MOCK_LD_LOG"
+printf '%s' "${BASH_ENV:-}" > "$MOCK_BASH_ENV_LOG"
 MOCK
 chmod +x "$TMP/bin/nix"
-MOCK_LOG="$TMP/call" MOCK_LD_LOG="$TMP/ld" PATH="$TMP/bin:$PATH" \
-  YOLO_HOST_DIR=/fake LD_LIBRARY_PATH=/usr/local/lib/yolo-ld \
+MOCK_LOG="$TMP/call" MOCK_LD_LOG="$TMP/ld" MOCK_BASH_ENV_LOG="$TMP/bash_env" PATH="$TMP/bin:$PATH" \
+  YOLO_HOST_DIR=/fake LD_LIBRARY_PATH=/usr/local/lib/yolo-ld BASH_ENV="$TMP/fake-bash-env.sh" \
   env -u IN_NIX_SHELL bash scripts/native-env.sh cargo build
 [[ "$(< "$TMP/call")" == 'develop --command cargo build' ]]
 [[ -z "$(< "$TMP/ld")" ]]
+[[ -z "$(< "$TMP/bash_env")" ]]
 
 # A host without native dependencies must receive a diagnostic, not a silent Nix fallback.
 mkdir "$TMP/empty"
