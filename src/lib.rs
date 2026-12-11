@@ -8,6 +8,7 @@ pub mod clock;
 pub mod cpu_cores;
 pub mod dashboard;
 pub mod density;
+pub mod layer_shell;
 pub mod layout;
 pub mod plot;
 pub mod process;
@@ -372,6 +373,9 @@ pub struct AppConfig {
     pub layout: Option<Vec<String>>,
     /// Ordered card and family tokens; absent keeps the default order and visibility.
     pub cards: Option<Vec<String>>,
+    /// Optional window placement mode; omitted keeps ordinary tiled mode.
+    #[serde(default)]
+    pub window: layer_shell::WindowConfig,
 }
 
 /// Presentation options shared by every human-facing chart text.
@@ -469,6 +473,7 @@ pub fn parse_config_detailed(source: &str) -> Result<AppConfig, ConfigIssue> {
     if let Some(tokens) = &config.cards {
         validate_card_tokens(tokens).map_err(plain)?;
     }
+    config.window.validate().map_err(plain)?;
     chart::config::validate_chart_config_detailed(&config.chart_sources, &config.chart_cards)
         .map_err(|issue| ConfigIssue {
             message: issue.rendered().to_string(),
@@ -2074,6 +2079,49 @@ disks = [
 
         assert!(order_and_filter_cards(&providers, &local, &remote, Some(&[])).is_empty());
         assert!(!charts_visible(Some(&[])));
+    }
+
+    #[test]
+    fn window_config_defaults_to_tiled_and_validates_layer_shell_opt_in() {
+        let default_cfg = parse_config("").unwrap();
+        assert_eq!(default_cfg.window.mode, layer_shell::WindowMode::Tiled);
+        assert_eq!(
+            layer_shell::resolve_window_mode(&default_cfg.window, true),
+            layer_shell::ResolvedWindowMode::Tiled
+        );
+
+        let panel_cfg = parse_config(
+            r#"
+            [window]
+            mode = "layer-shell"
+            edge = "right"
+            width = 520
+            exclusive_zone = true
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            layer_shell::resolve_window_mode(&panel_cfg.window, true),
+            layer_shell::ResolvedWindowMode::LayerShell {
+                edge: layer_shell::PanelEdge::Right,
+                width: 520,
+                exclusive_zone: true,
+            }
+        );
+        assert!(matches!(
+            layer_shell::resolve_window_mode(&panel_cfg.window, false),
+            layer_shell::ResolvedWindowMode::TiledFallback { .. }
+        ));
+
+        for bad in [
+            "[window]\nmode = \"floating\"",
+            "[window]\nmode = \"layer-shell\"\nedge = \"top\"",
+            "[window]\nmode = \"layer-shell\"\nwidth = 120",
+            "[window]\nmode = \"layer-shell\"\nwidth = 4000",
+            "[window]\nunknown = true",
+        ] {
+            assert!(parse_config(bad).is_err(), "expected error for {bad}");
+        }
     }
 }
 
