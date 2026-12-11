@@ -41,8 +41,16 @@
           packages = with pkgs; [ sway-unwrapped grim wtype dbus file jq just python3 ];
           shellHook = ''
             export GDK_BACKEND=wayland
-            # Isolate Nix-built artifacts from a host/mise Rust toolchain.
-            export CARGO_TARGET_DIR="$PWD/target/nix"
+            # Isolate Nix-built artifacts from a host/mise Rust toolchain,
+            # while sharing one Nix target dir across git worktrees.
+            if [ -z "''${CARGO_TARGET_DIR:-}" ]; then
+              common_git_dir=$(git rev-parse --git-common-dir 2>/dev/null || true)
+              if [ -n "$common_git_dir" ]; then
+                export CARGO_TARGET_DIR="$(cd "$common_git_dir/.." && pwd)/target/nix"
+              else
+                export CARGO_TARGET_DIR="$PWD/target/nix"
+              fi
+            fi
           '';
         };
       });
