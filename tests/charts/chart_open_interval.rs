@@ -3,11 +3,7 @@
 //! mapper's quality counter alone makes a cell uncertain, and the card says
 //! "so far" once. Nothing here reads a ledger, account or host configuration.
 
-mod common {
-    pub mod charts;
-}
-
-use common::charts::*;
+use crate::common::charts::*;
 use serde_json::{Value, json};
 use sidescope::chart::config::{ChartCardConfig, ChartKind, resolve_request};
 use sidescope::chart::dataset::Quality;

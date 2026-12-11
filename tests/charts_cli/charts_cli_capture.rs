@@ -1,11 +1,7 @@
 //! `charts run --capture` and `charts replay --from-capture`: byte-exact
 //! evidence, exclusive owner-only files, and replay equal over what was kept.
 
-mod common {
-    pub mod charts;
-}
-
-use common::charts::*;
+use crate::common::charts::*;
 use serde_json::{Value, json};
 use std::os::unix::fs::PermissionsExt;
 

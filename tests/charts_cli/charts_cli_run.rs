@@ -2,11 +2,7 @@
 //! through the existing runtime. Producers are fake executables whose marker
 //! files show exactly which processes were spawned.
 
-mod common {
-    pub mod charts;
-}
-
-use common::charts::*;
+use crate::common::charts::*;
 use serde_json::Value;
 use std::time::Instant;
 

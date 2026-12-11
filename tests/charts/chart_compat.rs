@@ -4,11 +4,7 @@
 //! runs a real producer or reads an account. Expected values are written by
 //! hand; the jq line above each test derives them from the fixture text.
 
-mod common {
-    pub mod charts;
-}
-
-use common::charts::*;
+use crate::common::charts::*;
 use serde_json::Value;
 use sidescope::chart::state::SourceSnapshot;
 use sidescope::chart_mapping::normalize_output;

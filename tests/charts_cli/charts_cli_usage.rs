@@ -2,11 +2,7 @@
 //! schema and help. Every test drives the real binary; producers are fake
 //! executables that record their pid, so a spawn is visible as a marker line.
 
-mod common {
-    pub mod charts;
-}
-
-use common::charts::*;
+use crate::common::charts::*;
 use serde_json::{Value, json};
 use std::os::unix::net::UnixListener;
 

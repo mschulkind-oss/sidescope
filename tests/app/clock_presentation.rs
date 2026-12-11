@@ -1,11 +1,7 @@
 //! The displayed clock is 12-hour by default and 24-hour on request; machine
 //! timestamps and argv never change. Invented data only.
 
-mod common {
-    pub mod charts;
-}
-
-use common::charts::*;
+use crate::common::charts::*;
 use serde_json::{Value, json};
 use sidescope::chart::time::{ChartZone, Interval, parse_instant};
 use sidescope::chart_view::{

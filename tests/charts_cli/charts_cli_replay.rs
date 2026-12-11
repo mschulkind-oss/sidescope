@@ -1,11 +1,7 @@
 //! `sidescope charts replay` through the real binary: saved output is
 //! normalized and every card is built from the same facts the GUI uses.
 
-mod common {
-    pub mod charts;
-}
-
-use common::charts::*;
+use crate::common::charts::*;
 use serde_json::{Value, json};
 
 const AT: &str = "2026-11-20T12:02:00Z";

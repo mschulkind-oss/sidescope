@@ -609,7 +609,7 @@ fn owner_death_takes_the_command_with_it() {
     let scratch = Scratch::new("owner");
     let mut owner = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
-            "helper_owner_process",
+            "chart_runtime::helper_owner_process",
             "--exact",
             "--nocapture",
             "--test-threads=1",
