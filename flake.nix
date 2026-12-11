@@ -13,7 +13,7 @@
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = with pkgs; [ pkg-config wrapGAppsHook4 ];
-          buildInputs = with pkgs; [ gtk4 libadwaita ];
+          buildInputs = with pkgs; [ gtk4 libadwaita gtk4-layer-shell ];
           nativeCheckInputs = [ pkgs.curl pkgs.python3 pkgs.jq ];
           gappsWrapperArgs = [ "--prefix" "PATH" ":" (pkgs.lib.makeBinPath [ pkgs.curl ]) ];
           env.SIDESCOPE_REVISION = self.shortRev or self.dirtyShortRev or "nix";
@@ -37,7 +37,7 @@
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           nativeBuildInputs = with pkgs; [ pkg-config rustc cargo clippy rustfmt clang ];
-          buildInputs = with pkgs; [ gtk4 libadwaita ];
+          buildInputs = with pkgs; [ gtk4 libadwaita gtk4-layer-shell ];
           packages = with pkgs; [ sway-unwrapped grim wtype dbus file jq just python3 ];
           shellHook = ''
             export GDK_BACKEND=wayland

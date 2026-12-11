@@ -24,9 +24,14 @@ exclude = [
     "roadmap.md",
 ]
 
+[features]
+default = []
+layer-shell = ["dep:gtk4-layer-shell"]
+
 [dependencies]
 gtk = { package = "gtk4", version = "0.11", features = ["v4_10"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_4"] }
+gtk4-layer-shell = { version = "0.9", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }

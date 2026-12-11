@@ -81,6 +81,11 @@ pub enum ResolvedWindowMode {
     },
 }
 
+/// Return whether this binary was compiled with the optional `layer-shell` feature.
+pub const fn is_feature_enabled() -> bool {
+    cfg!(feature = "layer-shell")
+}
+
 /// Resolve the effective window mode from user config and protocol support.
 pub fn resolve_window_mode(config: &WindowConfig, protocol_supported: bool) -> ResolvedWindowMode {
     match config.mode {
@@ -93,6 +98,74 @@ pub fn resolve_window_mode(config: &WindowConfig, protocol_supported: bool) -> R
         WindowMode::LayerShell => ResolvedWindowMode::TiledFallback {
             reason: "compositor does not support wlr-layer-shell".to_string(),
         },
+    }
+}
+
+/// Configure `window` according to `[window]` before `window.present()`.
+///
+/// Ordinary tiled mode is the default and never initializes layer-shell.
+/// Opt-in layer-shell mode falls back to an ordinary tiled window with a clear
+/// stderr notice when compiled without `layer-shell` or when the active
+/// compositor does not support `wlr-layer-shell`.
+pub fn configure_window(
+    window: &adw::ApplicationWindow,
+    config: &WindowConfig,
+) -> ResolvedWindowMode {
+    if config.mode == WindowMode::Tiled {
+        return ResolvedWindowMode::Tiled;
+    }
+
+    #[cfg(feature = "layer-shell")]
+    {
+        if gtk4_layer_shell::is_supported() {
+            use gtk::prelude::GtkWindowExt;
+            use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell as _};
+
+            window.init_layer_shell();
+            window.set_namespace(Some("sidescope"));
+            window.set_layer(Layer::Top);
+            window.set_keyboard_mode(KeyboardMode::OnDemand);
+            window.set_anchor(Edge::Top, true);
+            window.set_anchor(Edge::Bottom, true);
+            match config.edge {
+                PanelEdge::Left => {
+                    window.set_anchor(Edge::Left, true);
+                    window.set_anchor(Edge::Right, false);
+                }
+                PanelEdge::Right => {
+                    window.set_anchor(Edge::Right, true);
+                    window.set_anchor(Edge::Left, false);
+                }
+            }
+            window.set_default_width(config.width as i32);
+            if config.exclusive_zone {
+                window.auto_exclusive_zone_enable();
+            } else {
+                window.set_exclusive_zone(0);
+            }
+            return ResolvedWindowMode::LayerShell {
+                edge: config.edge,
+                width: config.width,
+                exclusive_zone: config.exclusive_zone,
+            };
+        }
+
+        let resolved = resolve_window_mode(config, false);
+        eprintln!(
+            "sidescope: [window] mode = \"layer-shell\" requested, but compositor does not support wlr-layer-shell; falling back to ordinary tiled window"
+        );
+        resolved
+    }
+
+    #[cfg(not(feature = "layer-shell"))]
+    {
+        let _ = window;
+        eprintln!(
+            "sidescope: [window] mode = \"layer-shell\" requested, but this binary was built without the `layer-shell` feature; falling back to ordinary tiled window"
+        );
+        ResolvedWindowMode::TiledFallback {
+            reason: "binary built without the layer-shell feature".to_string(),
+        }
     }
 }
 
@@ -123,5 +196,28 @@ mod tests {
             };
             assert!(cfg.validate().is_err(), "width {width} should fail");
         }
+    }
+
+    #[test]
+    fn capability_helper_and_resolution_respect_opt_in_and_support() {
+        assert_eq!(is_feature_enabled(), cfg!(feature = "layer-shell"));
+        let panel = WindowConfig {
+            mode: WindowMode::LayerShell,
+            edge: PanelEdge::Right,
+            width: 520,
+            exclusive_zone: false,
+        };
+        assert!(matches!(
+            resolve_window_mode(&panel, false),
+            ResolvedWindowMode::TiledFallback { .. }
+        ));
+        assert_eq!(
+            resolve_window_mode(&panel, true),
+            ResolvedWindowMode::LayerShell {
+                edge: PanelEdge::Right,
+                width: 520,
+                exclusive_zone: false,
+            }
+        );
     }
 }

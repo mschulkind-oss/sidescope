@@ -464,6 +464,7 @@ fn build(app: &adw::Application, initial: &str, demo: bool, config: &AppConfig) 
         .default_width(640)
         .default_height(900)
         .build();
+    let _ = sidescope::layer_shell::configure_window(&window, &config.window);
     let outer = gtk::Box::new(gtk::Orientation::Vertical, 0);
     outer.add_css_class("stripe");
     if screen_fit() {

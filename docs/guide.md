@@ -221,11 +221,29 @@ Valid `theme` IDs: `original`, `paper`, `terminal`, `blueprint`, `editorial`, `c
 
 ---
 
-## 9. Wayland / Sway Tiling
+## 9. Wayland / Sway Tiling and Optional Layer-Shell Panel
 
-Sidescope runs as an ordinary tiled Wayland window with `app_id` `org.mschulkind.Sidescope`. To pin it to a workspace and remove Sway's title bar:
+Sidescope runs as an ordinary tiled Wayland window with `app_id` `org.mschulkind.Sidescope` by default. To pin it to a workspace and remove Sway's title bar:
 
 ```text
 assign [app_id="org.mschulkind.Sidescope"] workspace number 3
 for_window [app_id="org.mschulkind.Sidescope"] border none
 ```
+
+### Opt-in layer-shell edge panel (`[window]`)
+
+If you want Sidescope to reserve a screen edge instead of participating in workspace tiling, build with `--features layer-shell` (requires `gtk4-layer-shell-0` development headers; included in `flake.nix`) and opt in via `~/.config/sidescope/config.toml`:
+
+```toml
+[window]
+mode = "layer-shell"
+edge = "left"          # or "right"
+width = 640            # 320..=1600 logical pixels
+exclusive_zone = true  # reserve edge space from tiled windows
+```
+
+Notes and caveats:
+
+- **Default remains tiled:** Omitting `[window]` or setting `mode = "tiled"` never initializes layer-shell.
+- **Compositor behavior:** Layer-shell panels are output-scoped (anchored to the display edge across workspaces on Sway/wlroots) rather than workspace-scoped like tiled windows. Keyboard shortcuts (`?`, `R`, `D`, `[`/`]`, `J`/`K`) stay reachable via `KeyboardMode::OnDemand`.
+- **Clean fallback:** On compositors without `wlr-layer-shell` (such as GNOME) or in binaries built without `--features layer-shell`, Sidescope logs a notice to stderr and falls back to an ordinary tiled window.

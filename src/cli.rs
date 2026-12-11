@@ -139,6 +139,13 @@ CONFIGURATION:
     place = \"City name\"
     units = \"celsius\"       \"celsius\" (default) or \"fahrenheit\"
 
+  [window]                  Optional window placement (defaults to ordinary tiled window)
+    mode = \"tiled\"          \"tiled\" (default) or \"layer-shell\" (requires --features layer-shell
+                            and a wlroots compositor; falls back to tiled on GNOME/unsupported)
+    edge = \"left\"           \"left\" (default) or \"right\"
+    width = 640             Panel width in logical pixels (320..=1600)
+    exclusive_zone = true   Reserve edge space from tiled windows (true default, or false)
+
 KEYBOARD SHORTCUTS (in window):
   ?        Toggle shortcut overlay
   R        Refresh live report
@@ -202,6 +209,23 @@ pub fn run_doctor() -> (String, bool) {
                             "  ok       config        {} (valid)",
                             path.display()
                         ));
+                        if config.window.mode == crate::layer_shell::WindowMode::LayerShell {
+                            if crate::layer_shell::is_feature_enabled() {
+                                let edge = match config.window.edge {
+                                    crate::layer_shell::PanelEdge::Left => "left",
+                                    crate::layer_shell::PanelEdge::Right => "right",
+                                };
+                                lines.push(format!(
+                                    "  ok       window        mode = \"layer-shell\" (edge = {edge}, width = {}, exclusive_zone = {}; falls back to tiled if compositor lacks wlr-layer-shell)",
+                                    config.window.width, config.window.exclusive_zone
+                                ));
+                            } else {
+                                lines.push(
+                                    "  warn     window        [window] mode = \"layer-shell\" configured, but binary lacks layer-shell feature (falls back to tiled)"
+                                        .into(),
+                                );
+                            }
+                        }
                         chart_doctor_lines(&config, &mut lines);
                     }
                     Err(err) => {
@@ -267,6 +291,15 @@ pub fn run_doctor() -> (String, bool) {
             "  warn     curl          not on PATH (optional; needed when [weather] is configured)"
                 .into(),
         ),
+    }
+
+    if crate::layer_shell::is_feature_enabled() {
+        lines.push("  ok       layer-shell   compiled with optional layer-shell support".into());
+    } else {
+        lines.push(
+            "  note     layer-shell   not compiled in (default tiled build; rebuild with --features layer-shell for opt-in edge panels)"
+                .into(),
+        );
     }
 
     (lines.join("\n"), all_ok)
@@ -345,6 +378,8 @@ mod tests {
         assert!(help.contains("config.toml"));
         assert!(help.contains("[weather]"));
         assert!(help.contains("[sensors]"));
+        assert!(help.contains("[window]"));
+        assert!(help.contains("layer-shell"));
         assert!(help.contains("sidescope doctor"));
         for needle in [
             "cards",

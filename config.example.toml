@@ -84,3 +84,13 @@ show_agy_gpt_oss = false
 # cores = "auto"                 # or "grid", "heatmap", "hidden"
 # On a [[chart_cards]] entry: style = "compact", plot_height = 120,
 # accumulate = true (time-series only: running sum of interval totals).
+
+# Optional window placement. Ordinary tiled Wayland windows are the default.
+# Layer-shell edge reservation requires a build with `--features layer-shell`
+# and a compositor supporting wlr-layer-shell (Sway, Hyprland, etc.).
+# Unsupported compositors (e.g. GNOME) or default builds fall back to tiled mode.
+# [window]
+# mode = "tiled"                 # or "layer-shell"
+# edge = "left"                  # or "right"
+# width = 640                    # 320..=1600 logical pixels
+# exclusive_zone = true          # reserve screen edge from tiled windows

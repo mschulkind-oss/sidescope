@@ -37,6 +37,11 @@ if [[ "$MODE" != --visual ]]; then
   check_command python3 'quota wrapper tests'
   check_library gtk4 'GTK4 widgets'
   check_library libadwaita-1 'libadwaita widgets'
+  if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk4-layer-shell-0; then
+    printf 'ok      %-16s %s (%s)\n' 'gtk4-layer-shell-0' 'optional opt-in layer-shell edge panel' "$(pkg-config --modversion gtk4-layer-shell-0)"
+  else
+    printf 'opt     %-16s %s\n' 'gtk4-layer-shell-0' 'optional; needed only for --features layer-shell'
+  fi
 fi
 if [[ "$MODE" == --live ]]; then
   check_command tokenbadger 'provides quota export --json; use just demo without it'
