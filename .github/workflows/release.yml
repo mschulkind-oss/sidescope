@@ -89,7 +89,7 @@ jobs:
           git show "${RELEASE_SHA}:CHANGELOG.md" > "$RUNNER_TEMP/CHANGELOG.md"
           sh scripts/changelog-section.sh --link-base "$base" --unwrap "$RELEASE_VERSION" "$RUNNER_TEMP/CHANGELOG.md" > "$RUNNER_TEMP/release-notes.md"
 
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
       - name: Run quality gate in Nix shell
         run: nix develop --command just check-ci
       - name: Install Ubuntu development libraries

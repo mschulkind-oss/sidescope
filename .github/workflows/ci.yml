@@ -43,7 +43,7 @@ jobs:
         run: |
           git fetch --quiet --no-tags origin main
           git merge-base --is-ancestor "$SHA" FETCH_HEAD
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
       - name: Rust and native quality gate
         run: nix develop --command just check-ci
       - name: Real headless Wayland visual smoke test
@@ -72,7 +72,7 @@ jobs:
         run: |
           git fetch --quiet --no-tags origin main
           git merge-base --is-ancestor "$SHA" FETCH_HEAD
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@v32
       - name: Nix package build
         run: nix build --no-link
       - name: Cargo crate packaging check
