@@ -103,6 +103,10 @@ run_layer_shell_build=0
 
 for path in "${CHANGED[@]}"; do
   case "$path" in
+    CHANGELOG.md)
+      script_tests[scripts/test-changelog-section.sh]=1
+      script_tests[scripts/test-release.sh]=1
+      ;;
     docs/*|*.md|LICENSE|NOTICE|README*|roadmap.md|config.example.toml)
       ;;
     Cargo.toml|Cargo.lock|flake.nix|flake.lock|Justfile|scripts/test-impacted.sh)
@@ -164,8 +168,15 @@ for path in "${CHANGED[@]}"; do
     scripts/native-env.sh|scripts/doctor.sh|scripts/test-dev-tools.sh)
       script_tests[scripts/test-dev-tools.sh]=1
       ;;
-    scripts/test-release.sh)
+    scripts/test-release.sh|scripts/release-version.sh|scripts/github-repo-of.sh)
       script_tests[scripts/test-release.sh]=1
+      script_tests[scripts/test-changelog-section.sh]=1
+      ;;
+    scripts/changelog-section.sh|scripts/test-changelog-section.sh)
+      script_tests[scripts/test-changelog-section.sh]=1
+      ;;
+    tools/release-gate/*|scripts/test-release-gate.sh)
+      script_tests[scripts/test-release-gate.sh]=1
       ;;
     scripts/visual/lib.sh|scripts/visual-run.sh|scripts/visual-test.sh)
       visual_suites[smoke]=1
@@ -203,6 +214,8 @@ if [[ "$full_ci" == 1 ]]; then
   script_tests[scripts/test-dev-watch.sh]=1
   script_tests[scripts/test-deploy.sh]=1
   script_tests[scripts/test-release.sh]=1
+  script_tests[scripts/test-changelog-section.sh]=1
+  script_tests[scripts/test-release-gate.sh]=1
   if [[ "$RUN_VISUAL" == 1 && "$NO_VISUAL" == 0 ]]; then
     visual_suites[smoke]=1
     visual_suites[scenarios]=1

@@ -1,27 +1,94 @@
 name: Release
+run-name: Release v${{ inputs.version }} @ ${{ inputs.sha }} (req ${{ inputs.request_run_id }})
+
 on:
-  push:
-    tags:
-      - 'v*'
-permissions:
-  contents: write
-  id-token: write
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (without v prefix)"
+        required: true
+        type: string
+      sha:
+        description: "Exact full commit SHA tagged for this release"
+        required: true
+        type: string
+      request_run_id:
+        description: "Originating release-request.yml run ID"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
 jobs:
-  release:
-    if: github.repository_owner == 'mschulkind-oss' && startsWith(github.ref, 'refs/tags/v')
+  eligibility:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
+      - name: Refuse rerun before publication
+        if: github.run_attempt != 1
+        run: |
+          echo "::error::Publication reruns are refused; inspect partial state read-only with the owner."
+          exit 1
+
       - uses: actions/checkout@v7
-      - name: Validate tag matches Cargo.toml version
-        shell: bash
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          fetch-depth: 0
+
+      - name: Verify immutable tag resolves to requested SHA, Cargo.toml, and CHANGELOG section
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
-          tag_version="${GITHUB_REF_NAME#v}"
-          package_version=$(awk -F '"' '/^\[package\]/{package=1; next} /^\[/{package=0} package && /^version = /{print $2; exit}' Cargo.toml)
-          if [[ "$tag_version" != "$package_version" ]]; then
-            echo "Tag $GITHUB_REF_NAME does not match Cargo.toml version $package_version" >&2
+          actual=$(git rev-parse "refs/tags/v${RELEASE_VERSION}^{commit}")
+          if [ "$actual" != "$RELEASE_SHA" ]; then
+            echo "::error::Tag v${RELEASE_VERSION} resolves to ${actual}, expected ${RELEASE_SHA}."
             exit 1
           fi
+          package_version=$(awk -F '"' '/^\[package\]/{package=1; next} /^\[/{package=0} package && /^version = /{print $2; exit}' Cargo.toml)
+          if [ "$package_version" != "$RELEASE_VERSION" ]; then
+            echo "::error::Cargo.toml version ${package_version} does not match ${RELEASE_VERSION}."
+            exit 1
+          fi
+          sh scripts/changelog-section.sh "$RELEASE_VERSION" >/dev/null
+
+  release:
+    needs: eligibility
+    if: github.repository_owner == 'mschulkind-oss'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: Refuse rerun before publication
+        if: github.run_attempt != 1
+        run: |
+          echo "::error::Publication reruns are refused; inspect partial state read-only with the owner."
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          fetch-depth: 0
+
+      - name: Render tag-pinned release notes
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          base="https://github.com/${GITHUB_REPOSITORY}/blob/v${RELEASE_VERSION}"
+          git show "${RELEASE_SHA}:CHANGELOG.md" > "$RUNNER_TEMP/CHANGELOG.md"
+          sh scripts/changelog-section.sh --link-base "$base" --unwrap "$RELEASE_VERSION" "$RUNNER_TEMP/CHANGELOG.md" > "$RUNNER_TEMP/release-notes.md"
+
       - uses: cachix/install-nix-action@v31
       - name: Run quality gate in Nix shell
         run: nix develop --command just check-ci
@@ -33,12 +100,15 @@ jobs:
         run: CARGO_TARGET_DIR=target/host cargo +1.98.1 build --locked --release
       - name: Package tarball, uvx wheel, and Homebrew formula
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          tag="v${RELEASE_VERSION}"
           bin=target/host/release/sidescope
           ldd "$bin" | tee dependencies.txt
           ! grep -Eq 'not found|/nix/store/' dependencies.txt
-          name="sidescope-${GITHUB_REF_NAME}-ubuntu24.04-x86_64"
+          name="sidescope-${tag}-ubuntu24.04-x86_64"
           mkdir -p "dist/$name"
           cp "$bin" README.md LICENSE "dist/$name/"
           cat > "dist/$name/INSTALL.txt" <<'TXT'
@@ -63,13 +133,14 @@ jobs:
           done
 
           # Render Homebrew formula with the release version and tarball SHA256.
-          bash packaging/homebrew/render.sh "${GITHUB_REF_NAME#v}" "$tarball_sha" dist/sidescope.rb
+          bash packaging/homebrew/render.sh "$RELEASE_VERSION" "$tarball_sha" dist/sidescope.rb
           (cd dist && sha256sum "$name.tar.gz" *.whl sidescope.rb > SHA256SUMS)
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: v${{ inputs.version }}
           draft: false
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/release-notes.md
           files: |
             dist/*.tar.gz
             dist/*.whl
@@ -87,6 +158,8 @@ jobs:
           path: homebrew-tap
       - name: Update Homebrew formula in tap
         shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           mkdir -p homebrew-tap/Formula
@@ -99,7 +172,7 @@ jobs:
             echo "Formula/sidescope.rb unchanged"
             exit 0
           fi
-          git commit -m "sidescope ${GITHUB_REF_NAME}"
+          git commit -m "sidescope v${RELEASE_VERSION}"
           git push origin main
       - name: Clean build artifacts before crates.io publish
         run: rm -rf dist dependencies.txt homebrew-tap

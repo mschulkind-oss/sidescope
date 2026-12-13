@@ -45,7 +45,7 @@ test-rust *args:
 test-scripts:
     #!/usr/bin/env bash
     set -euo pipefail
-    scripts=(scripts/test-dev-tools.sh scripts/test-dev-watch.sh scripts/test-deploy.sh scripts/test-release.sh)
+    scripts=(scripts/test-dev-tools.sh scripts/test-dev-watch.sh scripts/test-deploy.sh scripts/test-release.sh scripts/test-changelog-section.sh scripts/test-release-gate.sh)
     declare -A pids=()
     for sc in "${scripts[@]}"; do
       bash "$sc" &
@@ -87,7 +87,7 @@ test-visual *suites:
 
 # Install this checkout for the current user: a release binary in $XDG_BIN_HOME
 # or ~/.local/bin. No root, no system prefix, no edits to your configuration.
-# `just release <version>` is the separate tag-cutting path.
+# `just release` is the separate pre-tag release request path.
 deploy:
     ./scripts/native-env.sh bash scripts/doctor.sh --build
     bash scripts/deploy.sh install
@@ -95,58 +95,73 @@ deploy:
 uninstall:
     bash scripts/deploy.sh uninstall
 
-# The only supported tag-cutting path; invoke on the host after publication review.
-release version:
+# Request a release of CHANGELOG.md's newest dated section, for this exact commit.
+# Takes no version argument: renames [Unreleased] -> [X.Y.Z] - YYYY-MM-DD in CHANGELOG.md,
+# commits, pushes to main, and runs `just release`. See docs/reference/release-process.md.
+release *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    version={{ quote(version) }}
-    if [[ ! "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-      echo 'Expected a version like 0.1.0 (without the v prefix).' >&2
-      exit 2
+    if [ -n {{ quote(args) }} ]; then
+        if v="$(sh scripts/release-version.sh 2>/dev/null)"; then
+            echo "✗ 'just release' takes no version; it releases $v from CHANGELOG.md — run 'just release' with no argument." >&2
+        else
+            echo "✗ 'just release' takes no version; it reads it from CHANGELOG.md's newest dated section — run 'just release' with no argument." >&2
+        fi
+        exit 2
     fi
-    tag="v$version"
-    if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
-      echo 'Working tree is not clean; commit or remove changes before release.' >&2
-      exit 1
+    if ! v="$(sh scripts/release-version.sh)"; then
+        echo "  No release request was sent." >&2
+        exit 1
+    fi
+    echo "Releasing v$v, CHANGELOG.md's newest dated section."
+    if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+        echo "✗ the working tree is dirty — commit or stash first. No release request was sent." >&2
+        git status --short >&2
+        exit 1
     fi
     package_version=$(awk -F '"' '/^\[package\]/{package=1; next} /^\[/{package=0} package && /^version = /{print $2; exit}' Cargo.toml)
-    if [[ "$version" != "$package_version" ]]; then
-      echo "Version $version does not match Cargo.toml package version $package_version." >&2
-      exit 1
+    if [ "$v" != "$package_version" ]; then
+        echo "✗ Version $v in CHANGELOG.md does not match Cargo.toml package version $package_version. No release request was sent." >&2
+        exit 1
     fi
-    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-      echo "Tag $tag already exists locally." >&2
-      exit 1
+    sha="$(git rev-parse HEAD)"
+    if ! git fetch --quiet --prune origin main; then
+        echo "✗ could not refresh origin/main — restore connectivity and retry. No release request was sent." >&2
+        exit 1
     fi
-    if ! git remote get-url origin >/dev/null 2>&1; then
-      echo 'No origin remote configured.' >&2
-      exit 1
+    if ! git merge-base --is-ancestor "$sha" FETCH_HEAD; then
+        echo "✗ HEAD ($sha) is not contained in origin/main — push/merge this exact commit first." >&2
+        echo "  No release request was sent and no newer main commit will be substituted." >&2
+        exit 1
     fi
-    branch=$(git symbolic-ref --quiet --short HEAD) || { echo 'Detached HEAD; release from a branch.' >&2; exit 1; }
-    upstream=$(git rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null) || { echo 'No upstream branch configured.' >&2; exit 1; }
-    if [[ "$upstream" != "origin/$branch" || "$(git rev-parse HEAD)" != "$(git rev-parse '@{upstream}')" ]]; then
-      echo 'Branch must match its origin upstream before release.' >&2
-      exit 1
+    if ! refs="$(git ls-remote origin "refs/tags/v$v" "refs/tags/v$v^{}")"; then
+        echo "✗ could not ask origin whether v$v is already tagged — restore connectivity and retry. No release request was sent." >&2
+        exit 1
     fi
-    remote_head=$(git ls-remote --exit-code origin "refs/heads/$branch" | cut -f1) || {
-      echo 'Cannot read the origin branch; check network and permissions.' >&2
-      exit 1
-    }
-    if [[ "$remote_head" != "$(git rev-parse HEAD)" ]]; then
-      echo 'Origin moved since the last fetch; fetch and reconcile before release.' >&2
-      exit 1
+    if [ -n "$refs" ]; then
+        tagged="$(printf '%s\n' "$refs" | awk -v peeled="refs/tags/v$v^{}" '$2 == peeled { print $1 }')"
+        [ -n "$tagged" ] || tagged="$(printf '%s\n' "$refs" | awk 'NR == 1 { print $1 }')"
+        if [ "$tagged" = "$sha" ]; then
+            echo "v$v is already tagged at HEAD; requesting it again, which only a tag-only release can resume (docs/reference/release-process.md)."
+        elif [ "$(sh scripts/release-version.sh --unreleased)" = content ]; then
+            echo "✗ v$v, CHANGELOG.md's newest dated section, is already tagged at $tagged, and [Unreleased] holds the changes since — rename '## [Unreleased]' to '## [X.Y.Z] - $(date -u +%Y-%m-%d)' for the next version, commit, and run 'just release' again. No release request was sent." >&2
+            exit 1
+        else
+            echo "✗ v$v, CHANGELOG.md's newest dated section, is already tagged at $tagged, and nothing is under [Unreleased] — there is nothing new to release. No release request was sent." >&2
+            exit 1
+        fi
     fi
-    if [[ -n "$(git ls-remote --tags origin "refs/tags/$tag" "refs/tags/$tag^{}")" ]]; then
-      echo "Tag $tag already exists on origin." >&2
-      exit 1
+    if ! sh scripts/changelog-section.sh "$v" >/dev/null; then
+        echo "✗ CHANGELOG.md has no usable section for $v — write and commit it, then retry. No release request was sent." >&2
+        exit 1
     fi
-    just check-ci
-    git tag -a "$tag" -m "$tag"
-    if ! git push origin "refs/tags/$tag"; then
-      echo "Tag $tag exists locally but was not pushed; resolve the failure before retrying." >&2
-      exit 1
+    repo="$(sh scripts/github-repo-of.sh)"
+    if ! gh workflow run release-request.yml ${repo:+--repo "$repo"} --ref main -f "version=$v" -f "sha=$sha"; then
+        echo "✗ could not submit the release request — check gh authentication and Actions permissions, then retry. No tag was created by this command." >&2
+        exit 1
     fi
-    printf 'Published tag %s from %s; the tag workflow will create a draft release.\n' "$tag" "$branch"
+    echo "Release request submitted for v$v at $sha."
+    echo "Inspect Actions: gh run list ${repo:+--repo "$repo" }--workflow release-request.yml --limit 5"
 
 # Local tags only; does not contact the remote or assume a first release exists.
 last-release:
