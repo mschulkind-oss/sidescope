@@ -6,7 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+Sidescope 0.2.0 adds command-driven chart cards with headless CLI tooling, a compact dashboard layout with a CPU core heatmap, multi-mount Disk headroom meters, configurable card ordering, opt-in Wayland layer-shell docking, and `tokenbadger` AI quota tracking.
+
 ### Added
+
+**Command-driven chart cards and headless CLI tools.** Configure custom telemetry or quota series backed by bounded shell commands, with cumulative lines, ranked bars, and sampled gauges, plus `schema`, `check`, `replay`, and one-shot `run` verbs and an authoring cookbook in [docs/chart-cookbook.md](docs/chart-cookbook.md).
 
 **Compact dashboard layout with CPU heatmap and ordered sections.** Sidescope now organizes its cards into ordered sections with a compact layout, a CPU core heatmap, a 12-hour clock footer, and updated weather presentation.
 
@@ -19,6 +25,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 **Read AI quota data from `tokenbadger` with Antigravity family grouping.** AI usage cards now consume `tokenbadger quota export --json` and group Antigravity quotas by model family with refresh countdowns.
+
+**Exact-commit pre-tag release gate.** Releases now run through a versionless `just release` workflow that proves CI on the exact commit before creating the tag and publishing artifacts.
 
 ## [0.1.1] - 2026-11-19
 
