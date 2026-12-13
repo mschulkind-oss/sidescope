@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-13
+
+### Fixed
+
+**Complete full distribution across Homebrew and crates.io.** `0.2.1` re-runs the full release pipeline with `HOMEBREW_TAP_TOKEN` provisioned so the Homebrew tap formula and crates.io package publish alongside the GitHub release and PyPI wheel, carrying all `0.2.0` features unchanged.
+
 ## [0.2.0] - 2026-12-13
 
 Sidescope 0.2.0 adds command-driven chart cards with headless CLI tooling, a compact dashboard layout with a CPU core heatmap, multi-mount Disk headroom meters, configurable card ordering, opt-in Wayland layer-shell docking, and `tokenbadger` AI quota tracking.
