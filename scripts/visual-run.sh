@@ -3,8 +3,8 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 VISUAL_DIR="$ROOT/scripts/visual"
-DEFAULT_SUITES=(smoke scenarios themes density charts)
-ALL_SUITES=(smoke scenarios themes density charts layer-shell)
+DEFAULT_SUITES=(smoke scenarios themes density charts lifecycle)
+ALL_SUITES=(smoke scenarios themes density charts lifecycle layer-shell)
 
 usage() {
   cat <<'EOF'
@@ -16,9 +16,10 @@ Suites:
   themes       21-theme Comfortable sweep & wrap (filter: SIDESCOPE_VISUAL_THEMES="...")
   density      15 Screen-fit density fixtures (filter: SIDESCOPE_DENSITY_SCENARIOS="...")
   charts       10 chart scenarios, compact dashboard, details & live charts (filter: SIDESCOPE_CHART_SCENARIOS="...")
+  lifecycle    GTK root/descendant release across repeated card replacements
   layer-shell  Opt-in gtk4-layer-shell edge panel test (requires --features layer-shell build)
 
-Defaults to: smoke scenarios themes density charts (run in parallel).
+Defaults to: smoke scenarios themes density charts lifecycle (run in parallel).
 Set SIDESCOPE_VISUAL_JOBS=N to control concurrency (default: min(5, nproc)).
 EOF
 }
@@ -45,7 +46,7 @@ for arg in "$@"; do
     all)
       suites=("${DEFAULT_SUITES[@]}")
       ;;
-    smoke|scenarios|themes|density|charts|layer-shell)
+    smoke|scenarios|themes|density|charts|lifecycle|layer-shell)
       suites+=("$arg")
       ;;
     *)

@@ -113,7 +113,8 @@ struct State {
     selected: Cell<Option<usize>>,
     hovered: Cell<Option<usize>>,
     caption: gtk::Label,
-    area: gtk::DrawingArea,
+    // The plot owns callbacks holding State; never own the plot back.
+    area: glib::WeakRef<gtk::DrawingArea>,
 }
 
 impl State {
@@ -124,7 +125,9 @@ impl State {
     fn refresh(&self) {
         self.caption
             .set_text(&heatmap_caption(&self.cores, self.shown()));
-        self.area.queue_draw();
+        if let Some(area) = self.area.upgrade() {
+            area.queue_draw();
+        }
     }
 }
 
@@ -152,7 +155,7 @@ pub fn heatmap_widget(cores: &[CoreReading], width: u32, theme: &'static Theme) 
         selected: Cell::new(None),
         hovered: Cell::new(None),
         caption,
-        area: area.clone(),
+        area: area.downgrade(),
     });
     state.refresh();
     let shape = Rc::new(RefCell::new(heatmap_shape(cores.len(), width)));
@@ -249,7 +252,9 @@ pub fn heatmap_widget(cores: &[CoreReading], width: u32, theme: &'static Theme) 
         move |_, _, x, y| {
             if let Some(index) = cell_at(*shape.borrow(), state.cores.len(), x, y) {
                 state.selected.set(Some(index));
-                state.area.grab_focus();
+                if let Some(area) = state.area.upgrade() {
+                    area.grab_focus();
+                }
                 state.refresh();
             }
         }

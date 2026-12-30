@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+**Release discarded CPU heatmaps and custom chart widgets.** CPU refreshes no
+longer retain old heatmaps, and removed chart cards release their drawing and
+input callbacks instead of keeping themselves alive.
+
 ## [0.2.1] - 2026-12-13
 
 ### Fixed
@@ -40,7 +46,7 @@ Sidescope 0.2.0 adds command-driven chart cards with headless CLI tooling, a com
 
 **Default to live mode with `doctor` and self-documenting help.** Running `sidescope` without flags now launches in live mode instead of requiring sample flags, and `sidescope doctor` checks Wayland, GTK4, and external data dependencies with actionable hints.
 
-**User guide and crates.io trusted publishing.** Added a rewritten `README.md` with a user guide and configured automated crates.io publishing via OIDC trusted publishing on release.
+**User guide and crates.io trusted publishing.** Added a rewritten [README.md](README.md) with a user guide and configured automated crates.io publishing via OIDC trusted publishing on release.
 
 ## [0.1.0] - 2026-11-19
 

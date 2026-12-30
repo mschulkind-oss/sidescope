@@ -405,9 +405,14 @@ pub fn card_widget(
         },
     }));
 
-    let draw_state = shared.clone();
+    // The card owns Shared and Shared owns the parts. Callbacks on those
+    // parts must not keep Shared (and therefore themselves) alive.
+    let draw_state = Rc::downgrade(&shared);
     plot.set_draw_func(move |_, cr, width, height| {
-        if let Ok(state) = draw_state.try_borrow() {
+        let Some(shared) = draw_state.upgrade() else {
+            return;
+        };
+        if let Ok(state) = shared.try_borrow() {
             draw_plot(
                 cr,
                 &state.model,
@@ -419,8 +424,11 @@ pub fn card_widget(
         }
     });
     let keys = gtk::EventControllerKey::new();
-    let key_state = shared.clone();
+    let key_state = Rc::downgrade(&shared);
     keys.connect_key_pressed(move |_, key, _, _| {
+        let Some(key_state) = key_state.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
         if matches!(
             key,
             gtk::gdk::Key::Return | gtk::gdk::Key::KP_Enter | gtk::gdk::Key::space
@@ -443,9 +451,12 @@ pub fn card_widget(
     });
     plot.add_controller(keys);
     let motion = gtk::EventControllerMotion::new();
-    let motion_state = shared.clone();
-    let motion_area = plot.clone();
-    motion.connect_motion(move |_, x, y| {
+    let motion_state = Rc::downgrade(&shared);
+    motion.connect_motion(move |controller, x, y| {
+        let (Some(motion_state), Some(motion_area)) = (motion_state.upgrade(), controller.widget())
+        else {
+            return;
+        };
         let index = hit_test(
             &motion_state.borrow().model,
             f64::from(motion_area.width()),
@@ -457,9 +468,10 @@ pub fn card_widget(
     });
     plot.add_controller(motion);
     let click = gtk::GestureClick::new();
-    let click_plot = plot.clone();
-    click.connect_pressed(move |_, _, _, _| {
-        click_plot.grab_focus();
+    click.connect_pressed(move |controller, _, _, _| {
+        if let Some(plot) = controller.widget() {
+            plot.grab_focus();
+        }
     });
     plot.add_controller(click);
 
