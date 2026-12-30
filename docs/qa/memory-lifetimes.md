@@ -1,9 +1,9 @@
 ---
 title: Discarded GTK widgets must release their state
 date: 2026-12-30
-status: accepted
+status: in-review
 stage: BUILT
-next: Install the repaired binary on the host and verify multi-day memory stability.
+next: Repair the subprocess timing regression, then install and soak the repaired host binary.
 ---
 
 # Discarded GTK widgets must release their state
@@ -68,6 +68,12 @@ the container can be freed while a drawing area still retains itself.
 
 ## Implementation and QA
 
+> [!WARNING]
+> The post-commit `just done` check failed in an existing subprocess test. The
+> earlier full quality-gate pass does not erase this failure. The memory repair
+> and targeted visual/lifetime tests passed; final gate acceptance is blocked
+> on the separate test defect documented below.
+
 The heatmap state now holds a weak drawing-area reference. Its callbacks can
 retain state without retaining their own area. Custom chart callbacks hold weak
 shared-state references; the root card remains the strong state owner. Pointer
@@ -113,7 +119,7 @@ Directly inspected synthetic captures (generated and ignored):
   series, legend, and Details menu remain visible.
 
 The integrated visual log is `screenshots/lifecycle-evidence/final-visual.log`.
-Final nonvisual quality verification passed:
+The pre-commit nonvisual quality run passed:
 
 ```bash
 env -u LD_LIBRARY_PATH just format
@@ -122,9 +128,9 @@ uvx vantage-check docs/qa/memory-lifetimes.md CHANGELOG.md
 git diff --check
 ```
 
-The quality gate passed formatting, Clippy, 584 Rust tests, and all shell
-regressions. Its one ignored test is the display-dependent lifecycle regression
-that passed separately in the visual suite. Documentation checks also passed.
+That run passed formatting, Clippy, 584 Rust tests, and all shell regressions.
+Its one ignored test is the display-dependent lifecycle regression that passed
+separately in the visual suite. Documentation checks also passed.
 The library-path override avoids the jail's mixed system/Nix library loader;
 it is not part of the application fix.
 
@@ -133,6 +139,35 @@ repository stage mappings are declared, so its ready/graduation lists are not
 available. The [existing host-verification work](../../roadmap.md#dashboard-integration)
 already covers the remaining prolonged soak; this repair does not change its
 relative ordering.
+
+## Backlog: subprocess success test can time out
+
+After committing the memory repair, this required final command failed:
+
+```bash
+env -u LD_LIBRARY_PATH just done
+```
+
+The library test
+`process::tests::successful_child_exit_stops_pipe_holding_descendant_and_keeps_output`
+failed at the result assertion with `Err("Data source timed out")`; its group
+finished with `113 passed; 1 failed`. Cargo stopped there, so the remaining
+post-commit suites and the final clean-tree assertion did not run. An explicit
+Git status check showed a clean tree before recording this failure.
+
+The [existing test](../../src/process.rs) gives its successful shell fixture a
+100 ms execution deadline, even though it allows 800 ms overall elapsed time.
+It passed in the earlier complete run and failed post-commit. Neither this test
+nor subprocess execution changed in the memory repair. This is a separate,
+reproduced timing defect, not a green final verdict or proof of an application
+regression. Scheduler delay versus process-observation ordering has not been
+distinguished. No unchanged rerun was used to dismiss it.
+
+**Next repair:** reproduce under controlled scheduling pressure, distinguish
+fixture-startup time from process cleanup behavior, and add a deterministic
+regression before changing either the test's timing contract or the runner.
+Do not loosen the deadline without establishing which behavior it tests.
+The captured output is `screenshots/lifecycle-evidence/just-done.log` (ignored).
 
 ## Limits and follow-up
 
